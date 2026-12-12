@@ -185,6 +185,7 @@ opencode stays on the machine where you run Claude Code. This setup has not been
 | "Ollama has no model ..." | The model is not pulled | Run `ollama pull qwen3.8:27b`. If the pull is refused, update Ollama. |
 | "Ollama is not reachable at ..." | Ollama is not running, or the address is wrong | Start Ollama. For another machine, check step 7. |
 | "the model finished without changing any file" | The local model was too weak for the task | Nothing: Sonnet takes the task. Use a larger model if it happens often. |
+| git says "dubious ownership" in a copy on a flash drive | The drive's file system does not record who owns files | Copy the folder to the computer and use git there. The installer itself does not need git. |
 | "Blender was not found" | Blender is not installed, or is in an unusual folder | Install it, or set `threeD.blender` to the full path of `blender.exe`. |
 
 Every call to Gemini Neon or Qwen leaves a record in `.factory/runs/<date-time>/receipts/`, and its prompt in `prompts/`. Qwen's full transcript is next to its prompt, as `*.log.jsonl`.
