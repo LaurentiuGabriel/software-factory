@@ -157,12 +157,17 @@ export async function makeWorld(options = {}) {
   fs.writeFileSync(configFile, JSON.stringify(config))
   const stubLog = path.join(dir, '..', path.basename(dir) + '.stubs.jsonl')
   fs.writeFileSync(stubLog, '')
+  const fakeHome = path.join(dir, '..', path.basename(dir) + '.home')
+  fs.mkdirSync(fakeHome, { recursive: true })
 
   const world = {
     dir,
     home: slash(REPO),
     env: {
       ...process.env,
+      // An empty home folder: what is installed for the real user must not change a test result.
+      HOME: fakeHome,
+      USERPROFILE: fakeHome,
       SOFTWARE_FACTORY_CONFIG: configFile,
       STUB_LOG: stubLog,
       AGY_STUB_MODE: options.agyMode || 'ok',
@@ -182,7 +187,7 @@ export async function makeWorld(options = {}) {
     file: (...parts) => path.join(dir, world.runDir || '', ...parts),
     async close() {
       await new Promise(r => server.close(r))
-      for (const p of [dir, configFile, stubLog]) fs.rmSync(p, { recursive: true, force: true })
+      for (const p of [dir, configFile, stubLog, fakeHome]) fs.rmSync(p, { recursive: true, force: true })
     },
   }
 

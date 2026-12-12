@@ -71,13 +71,15 @@ node install.mjs --user
 | Target | Goes into | Use it when |
 |---|---|---|
 | `--project` | `<project>/.claude` | One project uses the factory. The folder can be committed. |
-| `--user` | `~/.claude` | Every project on this machine uses it. |
+| `--user` | `~/.claude` | Every project on this machine uses it. This is the usual choice. |
 
 Add `--with-3d-skill` to also install the [`text-to-3d-asset`](https://github.com/LaurentiuGabriel/unreal-game-assets-creation-skill) skill, which the factory hands over to when a 3D asset does not satisfy you.
 
 Then run `/reload-skills` in Claude Code.
 
 ## Use
+
+Start Claude Code **inside the project** you want to work on. The factory treats the folder it runs in as the project: it scans it, plans for it and lets its models edit it. It refuses to run in a folder that only holds other repositories.
 
 Give the workflow your request:
 
@@ -121,7 +123,7 @@ At the end, Claude shows you the preview and asks whether you are satisfied. If 
 
 ## When a seat is missing
 
-Preflight makes a real round trip to each seat before any work depends on it. A seat that fails stays empty, and the report says so. No other model is put in its place under its name.
+Preflight checks each seat before any work depends on it. For Gemini Neon it makes a real round trip through `agy`. For Qwen it checks that opencode is installed, that Ollama answers and that the model is there. A seat that fails stays empty, and the report says so. No other model is put in its place under its name.
 
 | Missing | What happens |
 |---|---|
@@ -161,7 +163,7 @@ Settings are in `factory.config.json`, next to the installed bridges (`.claude/s
 
 ## Safety
 
-- **Gemini Neon** works read-only. Its reply is the deliverable, and the bridge saves it. Print mode cannot approve tools, so the model is told to stay away from the shell.
+- **Gemini Neon** is asked to work read-only. Its reply is the deliverable, and the bridge saves it. For the planning calls the bridge also checks: if a project file changed during the call, the call fails and names the file. Print mode cannot approve tools, so the model is told to stay away from the shell.
 - **Qwen** may edit files inside the project. Shell commands, web access and paths outside the project are denied in the opencode configuration the bridge writes.
 - **No task text on a command line.** Each bridge writes the prompt to a file and passes the CLI one fixed sentence that points at it.
 - **Ids and paths from the plan are checked** before they are used. A model wrote the plan.

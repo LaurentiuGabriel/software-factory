@@ -22,6 +22,7 @@ Use these six headings, in this order.
    - its complexity: `complex`, `medium` or `simple` (see below);
    - how to tell it is done.
    Two tasks that could run at the same time must not edit the same file.
+   Do not plan tasks that only write tests. After the build, the factory writes the tests of every feature from its acceptance criteria. If the project has no test runner yet, do plan the task that sets one up.
 5. **Test strategy.** The command that runs the tests, and what to test for each feature.
 6. **Risks and open questions.** For each one, give the answer you recommend.
 

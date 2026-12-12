@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for the Antigravity CLI. It answers the same flags the Gemini
 // bridge uses and never calls a model. AGY_STUB_MODE selects a failure:
-//   ok (default) | hang | empty | denied | error | block | block-once | bad-script
+//   ok (default) | hang | empty | denied | error | block | block-once | bad-script | meddle
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -45,6 +45,8 @@ if (/Reply with exactly: OK/.test(message)) {
             ? 'review'
             : 'plan'
   record({ kind, model: argv[argv.indexOf('--model') + 1], promptFile: ref ? ref[1] : null, message })
+
+  if (mode === 'meddle') fs.appendFileSync(path.join('src', 'core.js'), '// helpful edit nobody asked for\n')
 
   if (mode === 'hang') {
     setInterval(() => {}, 1000)

@@ -92,6 +92,13 @@ test('the sign-off verdict is read strictly', () => {
   assert.equal(parseVerdict('VERDICT: APPROVE\n- BLOCKING: but this is broken').verdict, 'BLOCK')
   assert.equal(parseVerdict('VERDICT: BLOCK\nI just do not like it').verdict, null)
   assert.equal(parseVerdict('I approve of this plan.').verdict, null)
+  // Real replies come decorated. An objection must not be lost to Markdown.
+  assert.deepEqual(
+    parseVerdict('**VERDICT: BLOCK**\n\n- `BLOCKING` **Concurrent edits in T1 and T2**: both edit src/math.js\n- **BLOCKING:** no test task'),
+    { verdict: 'BLOCK', blocking: ['Concurrent edits in T1 and T2: both edit src/math.js', 'no test task'] },
+  )
+  assert.deepEqual(parseVerdict('## VERDICT: APPROVE\n\nBlocking issues: none found.\n- BLOCKING: none'), { verdict: 'APPROVE', blocking: [] })
+  assert.deepEqual(parseVerdict('VERDICT: BLOCK\n1. BLOCKING — the plan omits F2'), { verdict: 'BLOCK', blocking: ['the plan omits F2'] })
 })
 
 test('the Blender script is taken from the reply, whatever surrounds it', () => {
@@ -168,6 +175,16 @@ test('gemini: an empty reply, an error and a refusal are failures even with exit
     assert.match(r.json.detail, re)
     assert.ok(!fs.existsSync(w.file('plans/gemini.md')), 'nothing is saved as a plan when the seat failed')
   }
+})
+
+test('gemini: a planning call that edits the project fails and names the files', async t => {
+  const w = await world({ agyMode: 'meddle' })
+  t.after(() => w.close())
+  const r = await runBridgeCli(w, 'gemini.mjs', ['plan', '--run', RUN])
+  assert.equal(r.json.ok, false)
+  assert.deepEqual(r.json.changed, ['src/core.js'])
+  assert.match(r.json.detail, /changed project files during a read-only call: src\/core\.js/)
+  assert.ok(!fs.existsSync(w.file('plans/gemini.md')))
 })
 
 test('gemini: a run that hangs is stopped and reported', async t => {
@@ -352,6 +369,25 @@ test('preflight reports each seat truthfully and opens a run folder that git ign
   assert.deepEqual([d.json.seats.gemini.ok, d.json.seats.qwen.ok, d.json.runDir], [false, true, null])
   assert.match(d.json.seats.gemini.detail, /Google\.AntigravityCLI/)
   assert.ok(!fs.existsSync(path.join(dry.dir, '.factory')))
+})
+
+test('preflight: a folder that holds several repositories is flagged, and gets no run folder', async t => {
+  const w = await makeWorld()
+  t.after(() => w.close())
+  for (const p of ['alpha', 'beta', 'gamma']) fs.mkdirSync(path.join(w.dir, p, '.git'), { recursive: true })
+  const r = await runBridgeCli(w, 'preflight.mjs', ['--no-live'])
+  assert.deepEqual(r.json.workspace, { projects: 3, examples: ['alpha', 'beta', 'gamma'] })
+  assert.equal(r.json.runDir, null)
+  assert.ok(!fs.existsSync(path.join(w.dir, '.factory')))
+  const allowed = await runBridgeCli(w, 'preflight.mjs', ['--no-live', '--allow-workspace'])
+  assert.match(allowed.json.runDir, /^\.factory\/runs\//)
+
+  // One repository with nested ones (submodules, vendored code) is a project.
+  const mono = await makeWorld()
+  t.after(() => mono.close())
+  for (const p of ['.git', 'a/.git', 'b/.git', 'c/.git']) fs.mkdirSync(path.join(mono.dir, p), { recursive: true })
+  const m = await runBridgeCli(mono, 'preflight.mjs', ['--no-live', '--no-run'])
+  assert.equal(m.json.workspace, null)
 })
 
 test('preflight: a model slug that agy does not list closes the seat', async t => {

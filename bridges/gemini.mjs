@@ -16,7 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   loadConfig, parseArgs, resolveCommand, runProcess, resolveRunDir, loadPlan, safeId, renderTemplate, rel,
-  writeFileEnsured, saveReceipt, findBlender, tail, isMain, BridgeError, runBridge, finish,
+  writeFileEnsured, saveReceipt, findBlender, snapshot, changedFiles, tail, isMain, BridgeError, runBridge, finish,
 } from './lib.mjs'
 
 const SEAT = 'gemini'
@@ -106,8 +106,24 @@ export function trimPreamble(text) {
   return m && m.index > 0 && m.index <= 400 ? text.slice(m.index) : text
 }
 
+/**
+ * Planning is read-only, but print mode has nothing that enforces it. So look:
+ * if a project file changed while Gemini planned, the call fails and names the
+ * files. (Not used for 3D work, where developers edit the project meanwhile.)
+ */
+const READ_ONLY = new Set(['plan', 'review', 'signoff'])
+
 async function document(c, task, promptText, outFile, minChars) {
+  const before = READ_ONLY.has(task) ? snapshot(c.cwd) : null
   const a = await ask(c, task, promptText)
+  if (before) {
+    const changed = changedFiles(c.cwd, before, snapshot(c.cwd))
+    if (changed.length) {
+      a.ok = false
+      a.changed = changed
+      a.detail = `Gemini changed project files during a read-only call: ${changed.slice(0, 10).join(', ')}. Check them and undo what is wrong.`
+    }
+  }
   if (task !== 'signoff') a.response = trimPreamble(a.response)
   if (a.ok && a.response.length < minChars) {
     a.ok = false
@@ -125,7 +141,7 @@ async function plan(c) {
     renderTemplate('gemini-plan', { brief: rel(c.cwd, path.join(c.runDir, 'brief.md')), digests: bullets(c, digests), instructions: shared('planning') }),
     out, 400,
   )
-  finish(receipt(c, 'plan', { ok: a.ok, path: a.ok ? rel(c.cwd, out) : null, chars: a.response.length, detail: a.detail, durationMs: a.durationMs }))
+  finish(receipt(c, 'plan', { ok: a.ok, path: a.ok ? rel(c.cwd, out) : null, chars: a.response.length, detail: a.detail, changed: a.changed || [], durationMs: a.durationMs }))
 }
 
 async function review(c) {
@@ -137,12 +153,16 @@ async function review(c) {
     renderTemplate('gemini-review', { brief: rel(c.cwd, path.join(c.runDir, 'brief.md')), plans: bullets(c, others), instructions: shared('reviewing') }),
     out, 200,
   )
-  finish(receipt(c, 'review', { ok: a.ok, path: a.ok ? rel(c.cwd, out) : null, chars: a.response.length, detail: a.detail, durationMs: a.durationMs }))
+  finish(receipt(c, 'review', { ok: a.ok, path: a.ok ? rel(c.cwd, out) : null, chars: a.response.length, detail: a.detail, changed: a.changed || [], durationMs: a.durationMs }))
 }
 
-export function parseVerdict(text) {
-  const m = /^\s*VERDICT:\s*(APPROVE|BLOCK)\b/im.exec(text)
-  const blocking = [...text.matchAll(/^\s*[-*]\s*BLOCKING:\s*(.+)$/gim)].map(x => x[1].trim())
+export function parseVerdict(raw) {
+  // Models decorate: "**VERDICT: BLOCK**", "- `BLOCKING` **the problem**". Read through the Markdown.
+  const text = raw.replace(/[*`_]/g, '')
+  const m = /^[\s>#-]*VERDICT\s*:\s*(APPROVE|BLOCK)\b/im.exec(text)
+  const blocking = [...text.matchAll(/^\s*(?:[-•]|\d+[.)])?\s*BLOCKING\b\s*[:—–-]?\s*(.+)$/gm)]
+    .map(x => x[1].trim())
+    .filter(b => !/^(none|nothing|n\/a|no (blocking )?(issues|problems))\b/i.test(b))
   if (!m) return { verdict: null, blocking }
   // "BLOCK" with nothing named is not actionable; "APPROVE" with blockers is a block.
   const verdict = blocking.length ? 'BLOCK' : m[1].toUpperCase() === 'BLOCK' ? null : 'APPROVE'

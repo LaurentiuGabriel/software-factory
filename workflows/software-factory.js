@@ -40,7 +40,7 @@ if (MODE === 'build' && !(input.plan && input.runDir)) {
 }
 
 // Shared state of the run. Filled by preflight.
-const S = { home: input.home || FACTORY_HOME, cwd: '', runId: '', runDir: '', seats: {}, threeD: {}, bigFiles: {} }
+const S = { home: input.home || FACTORY_HOME, cwd: '', runId: '', runDir: '', seats: {}, threeD: {}, bigFiles: {}, workspace: null }
 const attribution = []
 const escalations = []
 const notes = []
@@ -371,7 +371,7 @@ phase('Preflight')
   const reuse = MODE === 'build'
   // In preflight mode the check runs in the foreground and leaves no file behind.
   const r = await relay(
-    'node "' + S.home + '/bridges/preflight.mjs"' + (MODE === 'preflight' ? ' --no-run' : ' --detach --wait 100' + (reuse ? ' --no-run' : '')),
+    'node "' + S.home + '/bridges/preflight.mjs"' + (MODE === 'preflight' ? ' --no-run' : ' --detach --wait 100' + (reuse ? ' --no-run' : '') + (input.allowWorkspace ? ' --allow-workspace' : '')),
     'check seats',
     'Preflight',
   )
@@ -388,6 +388,16 @@ phase('Preflight')
       detail: pre && pre.detail ? pre.detail : null,
     }
   }
+  if (pre.workspace && !input.allowWorkspace && MODE !== 'preflight') {
+    return {
+      ok: false,
+      error:
+        'This folder (' + pre.cwd + ') is not one project: it holds ' + pre.workspace.projects + ' separate repositories (' + pre.workspace.examples.join(', ') + ', ...). ' +
+        'The factory would plan across all of them and let its models edit them. Start Claude Code inside the project you want to work on and run the workflow there. ' +
+        'To run here anyway, pass { allowWorkspace: true }.',
+    }
+  }
+  S.workspace = pre.workspace || null
   S.home = pre.home
   S.cwd = pre.cwd
   S.seats = pre.seats
@@ -404,7 +414,7 @@ phase('Preflight')
 }
 
 if (MODE === 'preflight') {
-  return { ok: true, mode: MODE, home: S.home, seats: S.seats, threeD: S.threeD }
+  return { ok: true, mode: MODE, home: S.home, project: S.cwd, workspace: S.workspace, seats: S.seats, threeD: S.threeD }
 }
 
 // ---------------------------------------------------------------------------
@@ -627,6 +637,8 @@ if (MODE !== 'build') {
             'You are Claude Opus, one of the three planners. The plans and reviews have been merged into the final plan in ' + q(S.runDir + '/PLAN.md') + '. Decide whether the work can start from it.',
             '',
             'Check: Does it meet every requirement in the brief? Is there a mistake that would make the build fail or produce the wrong thing? Does every feature have acceptance criteria that a test can check? Could two tasks without a dependency between them edit the same file? Is any task graded "simple" that a small local model could not do from its description alone?',
+            '',
+            'The plan has no tasks that write tests, and that is correct: after the build, the factory writes the tests of every feature from its acceptance criteria. Do not block for missing test tasks.',
             '',
             'Block only for a problem that would make the result wrong. A difference of taste is not a reason to block. For each blocking problem, give the problem and the change that fixes it. Do not change any file.',
           ].join('\n'),

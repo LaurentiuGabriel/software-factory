@@ -67,6 +67,23 @@ test('the installed bridges run from where they were installed', t => {
   assert.deepEqual([receipt.seats.gemini.ok, receipt.seats.qwen.ok], [false, false])
 })
 
+test('a 3D skill installed next to the factory is found from any folder', t => {
+  const project = tmp(t)
+  const elsewhere = tmp(t)
+  const r = install({ project, ...quiet })
+  const skill = path.join(r.claude, 'skills', 'text-to-3d-asset')
+  fs.mkdirSync(skill, { recursive: true })
+  fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: text-to-3d-asset\n---\n')
+  const cfg = path.join(project, 'override.json')
+  fs.writeFileSync(cfg, JSON.stringify({ gemini: { command: 'agy-not-here' }, qwen: { command: 'opencode-not-here' } }))
+  const out = spawnSync(process.execPath, [path.join(r.home, 'bridges', 'preflight.mjs'), '--no-run', '--no-live'], {
+    cwd: elsewhere,
+    env: { ...process.env, SOFTWARE_FACTORY_CONFIG: cfg },
+    encoding: 'utf8',
+  })
+  assert.equal(JSON.parse(out.stdout.trim()).threeD.skillInstalled, true)
+})
+
 test('an edited configuration is kept on reinstall, unless --force', t => {
   const project = tmp(t)
   const first = install({ project, ...quiet })

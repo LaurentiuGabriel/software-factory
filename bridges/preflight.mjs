@@ -105,7 +105,8 @@ async function checkQwen(cfg) {
 
 function check3d(cfg, cwd) {
   const name = cfg.threeD.skillName
-  const places = [path.join(cwd, '.claude', 'skills', name), path.join(userHome(), '.claude', 'skills', name)]
+  // In the project, in the user folder, or next to wherever the factory itself is installed.
+  const places = [path.join(cwd, '.claude', 'skills', name), path.join(userHome(), '.claude', 'skills', name), path.join(HOME, '..', 'skills', name)]
   const skillPath = places.find(p => fs.existsSync(path.join(p, 'SKILL.md'))) || null
   return { blender: findBlender(cfg), skillName: name, skillInstalled: Boolean(skillPath), skillPath }
 }
@@ -120,16 +121,36 @@ function isGitRepo(cwd) {
   }
 }
 
+/**
+ * A folder that is not a repository but holds several is a workspace, not a
+ * project. A run there would scan, plan across and let models edit all of them.
+ */
+function nestedRepos(cwd) {
+  if (isGitRepo(cwd)) return []
+  try {
+    return fs
+      .readdirSync(cwd, { withFileTypes: true })
+      .filter(e => e.isDirectory() && fs.existsSync(path.join(cwd, e.name, '.git')))
+      .map(e => e.name)
+  } catch {
+    return []
+  }
+}
+
 await runBridge('preflight', async () => {
   const { flags } = parseArgs(process.argv.slice(2))
   const cwd = path.resolve(typeof flags.cwd === 'string' ? flags.cwd : process.cwd())
   const cfg = loadConfig()
 
+  const repos = nestedRepos(cwd)
+  const workspace = repos.length >= 3 ? { projects: repos.length, examples: repos.slice(0, 3) } : null
+
   const [gemini, qwen] = await Promise.all([checkGemini(cfg, cwd, !flags['no-live']), checkQwen(cfg)])
 
   let runDir = null
   let runId = null
-  if (!flags['no-run']) {
+  // No run folder in a workspace: the workflow stops there unless it is told to go on.
+  if (!flags['no-run'] && (!workspace || flags['allow-workspace'])) {
     const factory = ensureFactoryDir(cwd)
     fs.mkdirSync(path.join(factory, 'runs'), { recursive: true })
     runId = stamp()
@@ -148,6 +169,7 @@ await runBridge('preflight', async () => {
     runId,
     runDir: runDir ? `.factory/runs/${runId}` : null,
     git: isGitRepo(cwd),
+    workspace,
     seats: { gemini, qwen },
     threeD: check3d(cfg, cwd),
     bigFiles: cfg.bigFiles,

@@ -397,6 +397,22 @@ test('preflight mode reports the seats and touches nothing', async t => {
   assert.ok(!fs.existsSync(path.join(world.dir, '.factory')), 'preflight mode must leave no file behind')
 })
 
+test('a workspace of many projects is refused, unless the user insists', async t => {
+  const world = await makeWorld()
+  t.after(() => world.close())
+  for (const p of ['alpha', 'beta', 'gamma']) fs.mkdirSync(path.join(world.dir, p, '.git'), { recursive: true })
+  const refused = await runWorkflow({ args: { request: REQUEST, home: world.home }, agent: world.agent })
+  assert.deepEqual(refused.errors, [])
+  assert.equal(refused.result.ok, false)
+  assert.match(refused.result.error, /is not one project: it holds 3 separate repositories \(alpha, beta, gamma/)
+  assert.ok(world.calls.every(c => c.phase === 'Preflight'), 'nothing but preflight may run')
+  assert.ok(!fs.existsSync(path.join(world.dir, '.factory', 'runs')))
+
+  const insisted = await runWorkflow({ args: { request: REQUEST, home: world.home, mode: 'plan', allowWorkspace: true }, agent: world.agent })
+  assert.deepEqual(insisted.errors, [])
+  assert.equal(insisted.result.ok, true)
+})
+
 test('bad arguments are refused before any agent runs', async () => {
   const noop = async () => {
     throw new Error('no agent should run')

@@ -12,7 +12,7 @@ For each plan you review, under its own heading:
 
 - **Keep.** The ideas that should go into the merged plan, including ones better than yours.
 - **Wrong or risky.** Each mistake, with the evidence: a file, a line, a requirement from the brief. Say what it would break.
-- **Missing.** Requirements, cases or tasks the plan does not cover.
+- **Missing.** Requirements, cases or tasks the plan does not cover. A plan without test-writing tasks is not missing them: the factory writes the tests of every feature after the build, from its acceptance criteria.
 - **Grading.** Tasks whose complexity is graded too high or too low, and tasks that would edit the same file at the same time.
 
 End with a section called **Recommendation for the merged plan**: the approach to take, which plan to use as the base, and the specific parts to bring in from the others.
