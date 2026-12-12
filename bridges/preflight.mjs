@@ -1,0 +1,155 @@
+#!/usr/bin/env node
+// Software Factory preflight.
+//
+//   node preflight.mjs [--cwd <project>] [--no-run] [--no-live]
+//
+// Checks which seats can really work on this machine, creates the run's
+// blackboard folder and prints one JSON object. A seat that is not ready is
+// reported as such: the workflow then leaves that seat empty and says so. It
+// never swaps in another model under the same name.
+
+import fs from 'node:fs'
+import path from 'node:path'
+import {
+  HOME, loadConfig, parseArgs, resolveCommand, runProcess, tail, ensureOllama, ollamaTags, hasTag, findBlender,
+  userHome, ensureFactoryDir, runBridge, finish,
+} from './lib.mjs'
+
+function stamp(d = new Date()) {
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+}
+
+async function checkGemini(cfg, cwd, live) {
+  const seat = { ok: false, via: 'Antigravity CLI', model: cfg.gemini.model, detail: '' }
+  const cmd = resolveCommand(cfg.gemini.command)
+  if (!cmd) {
+    seat.detail =
+      `\`${[].concat(cfg.gemini.command)[0]}\` is not on PATH. The Antigravity desktop app does not include it: ` +
+      'install the Antigravity CLI (winget: Google.AntigravityCLI) and sign in once with an interactive `agy` session.'
+    return seat
+  }
+  const models = await runProcess(cmd, ['models'], { cwd, timeoutMs: 45000 })
+  if (models.timedOut) {
+    seat.detail = '`agy models` did not answer within 45s'
+    return seat
+  }
+  if (models.code !== 0) {
+    seat.detail = `\`agy models\` failed: ${tail(models.stderr || models.stdout, 300)}`
+    return seat
+  }
+  // Whole words only: "gemini-4-neon" must not pass because "gemini-4-neon-high" is listed.
+  if (!models.stdout.split(/[\s"'`,()[\]]+/).includes(cfg.gemini.model)) {
+    seat.detail = `model "${cfg.gemini.model}" is not in \`agy models\`. Set gemini.model in factory.config.json to a listed slug.`
+    return seat
+  }
+  if (!live) {
+    seat.ok = true
+    seat.detail = 'CLI found and model listed (live round trip skipped)'
+    return seat
+  }
+  // Print mode has a history of hanging without a terminal, so "installed" is
+  // not enough: make one real round trip before the workflow relies on it.
+  const probe = await runProcess(
+    cmd,
+    ['-p', 'Reply with exactly: OK', '--model', cfg.gemini.model, '--output-format', 'json', '--print-timeout', '90s'],
+    { cwd, timeoutMs: 120000 },
+  )
+  let response = ''
+  try {
+    response = String(JSON.parse(probe.stdout).response || '')
+  } catch {
+    response = ''
+  }
+  if (probe.timedOut || !response.trim()) {
+    seat.detail = probe.timedOut
+      ? '`agy -p` produced nothing within 120s (known print-mode hang without a terminal)'
+      : `\`agy -p\` returned no response: ${tail(probe.stderr || probe.stdout, 300)}`
+    return seat
+  }
+  seat.ok = true
+  seat.detail = 'live round trip succeeded'
+  return seat
+}
+
+async function checkQwen(cfg) {
+  const model = cfg.qwen.model
+  const seat = { ok: false, via: 'opencode + Ollama', model: `${cfg.qwen.provider}/${model}`, detail: '' }
+  const cmd = resolveCommand(cfg.qwen.command)
+  if (!cmd) {
+    seat.detail = `\`${[].concat(cfg.qwen.command)[0]}\` is not on PATH`
+    return seat
+  }
+  const up = await ensureOllama(cfg.qwen.ollamaUrl)
+  if (!up.ok) {
+    seat.detail = up.detail
+    return seat
+  }
+  let tags = []
+  try {
+    tags = await ollamaTags(cfg.qwen.ollamaUrl)
+  } catch (e) {
+    seat.detail = `Ollama did not list its models: ${e.message}`
+    return seat
+  }
+  if (!hasTag(tags, model)) {
+    seat.detail =
+      `Ollama has no model "${model}" (it has: ${tags.join(', ') || 'none'}). Run \`ollama pull ${model}\`; ` +
+      'if the pull is refused, update Ollama first.'
+    return seat
+  }
+  seat.ok = true
+  seat.detail = up.started ? 'model present (started `ollama serve`)' : 'model present'
+  return seat
+}
+
+function check3d(cfg, cwd) {
+  const name = cfg.threeD.skillName
+  const places = [path.join(cwd, '.claude', 'skills', name), path.join(userHome(), '.claude', 'skills', name)]
+  const skillPath = places.find(p => fs.existsSync(path.join(p, 'SKILL.md'))) || null
+  return { blender: findBlender(cfg), skillName: name, skillInstalled: Boolean(skillPath), skillPath }
+}
+
+function isGitRepo(cwd) {
+  let dir = cwd
+  for (;;) {
+    if (fs.existsSync(path.join(dir, '.git'))) return true
+    const parent = path.dirname(dir)
+    if (parent === dir) return false
+    dir = parent
+  }
+}
+
+await runBridge('preflight', async () => {
+  const { flags } = parseArgs(process.argv.slice(2))
+  const cwd = path.resolve(typeof flags.cwd === 'string' ? flags.cwd : process.cwd())
+  const cfg = loadConfig()
+
+  const [gemini, qwen] = await Promise.all([checkGemini(cfg, cwd, !flags['no-live']), checkQwen(cfg)])
+
+  let runDir = null
+  let runId = null
+  if (!flags['no-run']) {
+    const factory = ensureFactoryDir(cwd)
+    fs.mkdirSync(path.join(factory, 'runs'), { recursive: true })
+    runId = stamp()
+    runDir = path.join(factory, 'runs', runId)
+    for (let n = 2; fs.existsSync(runDir); n++) runDir = path.join(factory, 'runs', `${runId}-${n}`)
+    runId = path.basename(runDir)
+    for (const sub of ['digests', 'plans', 'reviews', 'signoff', 'prompts', 'feedback', 'receipts', 'assets']) {
+      fs.mkdirSync(path.join(runDir, sub), { recursive: true })
+    }
+  }
+
+  finish({
+    ok: true,
+    home: HOME.split(path.sep).join('/'),
+    cwd: cwd.split(path.sep).join('/'),
+    runId,
+    runDir: runDir ? `.factory/runs/${runId}` : null,
+    git: isGitRepo(cwd),
+    seats: { gemini, qwen },
+    threeD: check3d(cfg, cwd),
+    bigFiles: cfg.bigFiles,
+  })
+})

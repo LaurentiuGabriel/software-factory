@@ -1,0 +1,25 @@
+{
+  "gemini": {
+    "command": "agy",
+    "model": "gemini-4-neon-high",
+    "timeoutMinutes": 20
+  },
+  "qwen": {
+    "command": "opencode",
+    "provider": "ollama",
+    "model": "qwen3.8:27b",
+    "ollamaUrl": "http://127.0.0.1:11434",
+    "timeoutMinutes": 45,
+    "contextLength": 32768
+  },
+  "bigFiles": {
+    "minLines": 800,
+    "minBytes": 60000,
+    "maxDigests": 12
+  },
+  "threeD": {
+    "blender": null,
+    "skillName": "text-to-3d-asset",
+    "skillRepo": "https://github.com/LaurentiuGabriel/unreal-game-assets-creation-skill"
+  }
+}

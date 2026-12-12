@@ -1,0 +1,12 @@
+{
+  "name": "software-factory",
+  "version": "1.0.0",
+  "description": "A Claude Code workflow in which Opus, Fable and Gemini Neon plan together, Opus, Sonnet and a local Qwen build by task complexity, and every feature gets tests.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test --test-concurrency=4 tests/*.test.mjs",
+    "preflight": "node bridges/preflight.mjs --no-run"
+  }
+}
