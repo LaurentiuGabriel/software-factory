@@ -59,6 +59,8 @@ The Claude models are named by alias (`opus`, `fable`, `sonnet`, `haiku`), so th
 
 A seat that is not ready does not stop the factory. See [When a seat is missing](#when-a-seat-is-missing).
 
+**[INSTALL.md](INSTALL.md) has the full steps:** the install command for each program, sign-in, the first check, and what to do when something goes wrong.
+
 ## Install
 
 Clone this repository, then install it into a project or for your user account:
@@ -190,4 +192,5 @@ The suite runs the real workflow script and the real bridges. Only the models ar
 | `skills/software-factory-3d-feedback/` | The skill for a 3D asset that does not satisfy |
 | `factory.config.json` | Default settings |
 | `install.mjs` | The installer |
+| `INSTALL.md` | Step-by-step installation and first run |
 | `tests/` | The test suite and its stubs |
