@@ -98,6 +98,7 @@ test('lint: a missing text file fails; the project may allow a term or switch a 
   r = await w.lint()
   assert.equal(r.json.ok, true)
   assert.deepEqual(r.json.allowed, ['tapestry'])
+  assert.deepEqual(r.json.rulesOff, ['emoji'], 'a rule that is off is reported')
 
   for (const [argv, re] of [
     [['--run', RUN, '--tasks', '../x'], /task id must be/],
@@ -108,6 +109,22 @@ test('lint: a missing text file fails; the project may allow a term or switch a 
     const bad = await runBridgeCli(w, 'prose-lint.mjs', argv)
     assert.match(bad.json.error, re)
   }
+})
+
+test('lint --code: text for the player inside code files is reported, and stamps are left alone', async t => {
+  const w = await world()
+  t.after(() => w.close())
+  w.put('data/dialogue.json', JSON.stringify({ intro: 'You are late.' }))
+  w.script()
+  await w.lint()
+  const stamps = w.read(RUN + '/text-stamps.json')
+  w.put('src/game.js', 'const k = "intro"\nshow("You are late ' + DASH + ' the ferry left.")\n')
+  const r = await runBridgeCli(w, 'prose-lint.mjs', ['--run', RUN, '--code'])
+  assert.deepEqual([r.json.ok, r.json.findings, r.json.files.map(f => f.file)], [false, 1, ['src/game.js']])
+  assert.match(w.read(r.json.report), /Text for the player inside code/)
+  assert.equal(w.read(RUN + '/text-stamps.json'), stamps)
+  w.put('src/game.js', 'const k = "intro"\nshow(text[k])\n')
+  assert.equal((await runBridgeCli(w, 'prose-lint.mjs', ['--run', RUN, '--code'])).json.ok, true)
 })
 
 // ---------------------------------------------------------------------------
@@ -430,8 +447,15 @@ test('preflight reports the ElevenLabs seat', async t => {
   const on = await makeWorld({ eleven: { used: 1, limit: 501 } })
   t.after(() => on.close())
   r = await runBridgeCli(on, 'preflight.mjs', ['--no-run'])
-  assert.deepEqual([r.json.seats.elevenlabs.ok, r.json.seats.elevenlabs.charactersLeft], [true, 500])
+  assert.deepEqual([r.json.seats.elevenlabs.ok, r.json.seats.elevenlabs.charactersLeft, r.json.seats.elevenlabs.canListVoices], [true, 500, true])
   assert.ok(!JSON.stringify(r.json).includes(ELEVEN_KEY))
+
+  // A restricted key: the seat says what will not work, before a run depends on it.
+  const scoped = await makeWorld({ eleven: { scopedUser: true, scopedVoices: true } })
+  t.after(() => scoped.close())
+  r = await runBridgeCli(scoped, 'preflight.mjs', ['--no-run'])
+  assert.deepEqual([r.json.seats.elevenlabs.ok, r.json.seats.elevenlabs.canListVoices], [true, false])
+  assert.match(r.json.seats.elevenlabs.detail, /quota is unknown.*may not list voices and elevenlabs\.voiceLibrary is empty: voice tasks will fail/)
 })
 
 // ---------------------------------------------------------------------------
@@ -570,6 +594,32 @@ test('if Fable cannot correct the text, Gemini Neon does; if neither can, it sta
   assert.ok(!nobody.world.calls.some(c => /game text/.test(c.label) && c.model !== 'fable' && !c.prompt.startsWith('You are a relay.')))
 })
 
+test('an editor who switches a rule off instead of correcting the text does not get the text through', async t => {
+  const { world: w, result, errors } = await factory({ eleven: true, dirtyStory: true, cheatFix: true })
+  t.after(() => w.close())
+  assert.deepEqual(errors, [])
+  assert.equal(result.gameText.clean, false)
+  assert.deepEqual(result.gameText.rulesOff.sort(), ['em-dash', 'summary-opener'])
+  assert.match(result.notes.join('\n'), /these writing rules were switched off in software-factory\.prose\.json: em-dash, summary-opener\. Only the user may do that/)
+  assert.match(result.followUp.join('\n'), /writing rules are switched off for this project/)
+  assert.equal(result.ok, false)
+  // The correction prompt says so in advance.
+  assert.match(callsMatching(w, /^game text correction 1, Fable: wave1$/)[0].prompt, /Never add anything to its "off" list/)
+})
+
+test('text for the player that a code task wrote into code makes the run not ok', async t => {
+  const codeWrites = (label, write) => {
+    if (label.startsWith('T2 ')) write('src/game.js', 'export const title = "The last ferry ' + DASH + ' a short game"\n')
+  }
+  const { world: w, result, errors } = await factory({ eleven: true, codeWrites })
+  t.after(() => w.close())
+  assert.deepEqual(errors, [])
+  assert.deepEqual([result.gameText.inCode.findings, result.gameText.inCode.files], [1, ['src/game.js']])
+  assert.equal(result.gameText.clean, false)
+  assert.equal(result.ok, false)
+  assert.match(result.notes.join('\n'), /inside code files \(src\/game\.js\)/)
+})
+
 test('without an ElevenLabs key the story still gets written, and the missing audio is reported', async t => {
   const { world: w, result, errors } = await factory()
   t.after(() => w.close())
@@ -604,7 +654,8 @@ test('a late change to a voice script is caught by the final check, and only the
   assert.equal(result.gameText.clean, true)
   // Two lines at first, then one again after the correction.
   assert.deepEqual(w.eleven.tts.map(x => x.text), ['You are late. The ferry left at six.', 'Then I will wait for the next one.', 'Then I will wait. for the next one.'])
-  assert.deepEqual([result.voices.length, result.voices[0].recorded, result.voices[0].fromEarlier], [1, 1, 1])
+  // The report adds up what the task recorded in the whole run: two lines, then one again.
+  assert.deepEqual([result.voices.length, result.voices[0].recorded, result.voices[0].fromEarlier, result.voices[0].charactersUsed], [1, 3, 1, 105])
   assert.equal(result.tasks.filter(a => a.taskId === 'T3').length, 1, 'one entry per task in the report')
 })
 

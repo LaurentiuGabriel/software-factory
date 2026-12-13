@@ -168,7 +168,9 @@ A project can allow a term that is a real thing in its world, or switch a rule o
 { "allow": [{ "term": "tapestry", "reason": "The Weaver's tapestry is a quest item." }], "off": ["curly-quotes"] }
 ```
 
-The report of a run lists every allowed term.
+A term is one word, and it excuses that word only: it cannot excuse a dash or a phrase. The report of a run lists every allowed term and every rule that is off. If a rule goes off during a run, the text counts as not checked, because only you switch a rule off.
+
+Text for the player that ends up inside code anyway is looked for at the end of the run: string literals of three words or more are checked for dashes and the banned words. A finding makes the run not ok and names the file.
 
 To check any file yourself:
 
@@ -186,7 +188,7 @@ Recording costs ElevenLabs credits for each character of text. The bridge:
 
 The key is read from `ELEVENLABS_API_KEY`, a `.env` file in the project, or the file named in `elevenlabs.keyFile`. It is never written to a file, a log or a prompt.
 
-A restricted key works if it has the text-to-speech permission. If it may not list voices, put the voices to choose from in `elevenlabs.voiceLibrary`.
+A restricted key needs the text-to-speech permission, and the music permission for music. If it may not list voices, put the voices to choose from in `elevenlabs.voiceLibrary`. Preflight says which of these applies to your key.
 
 ### Music and Ableton Live
 

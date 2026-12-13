@@ -3,6 +3,7 @@
 //
 //   node prose-lint.mjs --run <run dir> --tasks T3,T4     the text files of these tasks
 //   node prose-lint.mjs --run <run dir> --all             the text files of every task
+//   node prose-lint.mjs --run <run dir> --code            text for the player that slipped into the code files
 //   node prose-lint.mjs --file <path> [--file <path>]     any files, outside a run
 //
 // Writes the full findings to <run dir>/lint/<name>.md for the editor, and
@@ -16,7 +17,7 @@ import {
   loadConfig, parseArgs, resolveRunDir, loadPlan, safeId, assertInside, checksum, rel, writeFileEnsured, isMain,
   BridgeError, runBridge, finish,
 } from './lib.mjs'
-import { lintContent } from './prose-rules.mjs'
+import { lintContent, lintCode, allowedTerms } from './prose-rules.mjs'
 
 export const ALLOW_FILE = 'software-factory.prose.json'
 
@@ -69,7 +70,9 @@ if (isMain(import.meta.url)) {
       runDir = resolveRunDir(cwd, flags.run)
       const tasks = loadPlan(runDir).tasks || []
       let chosen = tasks
-      if (!flags.all) {
+      if (flags.code) {
+        name = 'code'
+      } else if (!flags.all) {
         if (typeof flags.tasks !== 'string') throw new BridgeError('give --tasks <id,id> or --all')
         const ids = flags.tasks.split(',').map(id => safeId(id, 'task id'))
         chosen = ids.map(id => {
@@ -79,7 +82,7 @@ if (isMain(import.meta.url)) {
         })
         name = ids.join('-').slice(0, 60)
       } else name = 'all'
-      files = [...new Set(chosen.flatMap(t => t.textFiles || []))]
+      files = flags.code ? [...new Set(tasks.filter(t => t.kind === 'code').flatMap(t => t.files || []))] : [...new Set(chosen.flatMap(t => t.textFiles || []))]
     } else {
       files = allFlags(argv, 'file')
       if (!files.length) throw new BridgeError('give --run <run dir> with --tasks or --all, or one or more --file <path>')
@@ -92,17 +95,24 @@ if (isMain(import.meta.url)) {
       const full = assertInside(cwd, path.resolve(cwd, f), 'text file')
       const key = rel(cwd, full)
       if (!fs.existsSync(full)) {
+        // A code file that a task did not create after all is not a fault of the text.
+        if (flags.code) continue
         missing.push(key)
         delete stamps[key]
         continue
       }
       const content = fs.readFileSync(full, 'utf8')
+      if (flags.code) {
+        const c = lintCode(key, content, options)
+        results.push({ file: key, words: 0, violations: c.violations, notes: [] })
+        continue
+      }
       const r = lintContent(key, content, options)
       results.push({ file: key, ...r })
       if (r.violations.length) delete stamps[key]
       else stamps[key] = checksum(content)
     }
-    if (runDir) writeFileEnsured(stampsFile(runDir), JSON.stringify(stamps, null, 2))
+    if (runDir && !flags.code) writeFileEnsured(stampsFile(runDir), JSON.stringify(stamps, null, 2))
 
     const total = results.reduce((n, r) => n + r.violations.length, 0)
     const ok = total === 0 && missing.length === 0
@@ -141,7 +151,9 @@ if (isMain(import.meta.url)) {
       missing,
       findings: total,
       rules: [...new Set(results.flatMap(r => r.violations.map(v => v.rule)))],
-      allowed: options.allow.map(a => (typeof a === 'string' ? a : a.term)),
+      // What the project has excused. Both are shown to the user: a rule switched off is a rule not kept.
+      allowed: allowedTerms(options.allow),
+      rulesOff: [...new Set(options.off)],
       report: report ? rel(cwd, report) : null,
     })
   })

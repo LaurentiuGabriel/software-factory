@@ -46,7 +46,7 @@ export const RULES = [
   { id: 'challenges-formula', tier: 'error', re: /\b(despite (?:its|their|these|his|her|the) [^.!?]{0,60}\b(?:faces?|faced|challenges)|despite these challenges|challenges and (?:legacy|opportunities)|future (?:outlook|prospects)|continues to (?:thrive|evolve|inspire|captivate|resonate))\b/giu, say: 'The "despite its challenges" formula. Say what is wrong and what happens next.' },
 
   // --- Left over from a chat ----------------------------------------------------------
-  { id: 'chatbot', tier: 'error', re: /\b(as an? (?:AI|artificial intelligence)(?: language)? model|as a large language model|as an AI\b|I hope this helps|you(?:'re| are) absolutely right|would you like me to (?:elaborate|expand|explain|provide|generate|write|create|adjust|revise|continue)|let me know if you(?:'d| would)? (?:need|have|like|want) (?:any|more|further|anything|me to)|is there anything else I can|feel free to (?:ask|reach out|let me know)|I(?:'m| am) sorry,? but I (?:can(?:no|')t|am unable)|I can(?:no|')t (?:assist|help) with|here(?:'s| is) (?:a|an|the|your) (?:revised|updated|rewritten|polished|improved|detailed|more detailed|brief|quick|concise) |more detailed breakdown|I hope this (?:message|email|letter) finds you well)\b/giu, say: 'A sentence from a chat with an assistant. Remove it.' },
+  { id: 'chatbot', tier: 'error', re: /\b(as an? (?:AI|artificial intelligence) (?:language model|assistant|model)|as a large language model|I hope this helps|you(?:'re| are) absolutely right|would you like me to (?:elaborate|expand|explain|provide|generate|write|create|adjust|revise|continue)|let me know if you(?:'d| would)? (?:need|have|like|want) (?:any|more|further|anything|me to)|is there anything else I can|feel free to (?:reach out|let me know)|here(?:'s| is) (?:a|an|the|your) (?:revised|rewritten|polished|improved) (?:version|draft|text|line|script|dialogue|scene)|more detailed breakdown|I hope this (?:message|email|letter) finds you well)\b/giu, say: 'A sentence from a chat with an assistant. Remove it.' },
   { id: 'chatbot', tier: 'error', re: new RegExp(START + String.raw`(Certainly|Of course|Absolutely|Sure thing|Great question)!`, 'gu'), say: 'A sentence from a chat with an assistant. Remove it.' },
   { id: 'knowledge-cutoff', tier: 'error', re: /\b(as of my (?:last|latest) (?:knowledge|training) (?:update|cutoff)|up to my last training|my (?:knowledge|training) (?:cutoff|cut-off)|my training data)\b/giu, say: 'A knowledge-cutoff disclaimer. Remove it.' },
   { id: 'placeholder', tier: 'error', re: /\[(?:Your|Insert|Add|Describe|List|Enter|Placeholder|TODO|TBD)\b[^\]\n]{0,80}\]|\[[^\]\n]{1,60} (?:here|goes here)\]|\b(?:INSERT|PASTE)_[A-Z_]+|\b[Ll]orem ipsum\b|\b(?:TODO|TBD|FIXME)\b|\(if (?:applicable|available)\)|\b20\d\d-(?:XX|xx)-(?:XX|xx)\b/gu, say: 'A placeholder that was never filled in. Write the real text.' },
@@ -64,6 +64,7 @@ export const NOTES = [
   { id: 'not-x-its-y', re: /\b(?:it|this|that)(?:'s| is| was)(?: not|n't) [^.!?\n,;]{1,60}[,;.] (?:it|this|that)(?:'s| is| was)\b|\bno [^.!?\n,]{1,30}, no [^.!?\n,]{1,30}, just\b/giu, say: '"It is not X, it is Y." State Y, unless a character is correcting someone.' },
   { id: 'vague-connection', re: /\b(in (?:connection|association) with|(?:widely|closely|particularly|often) associated with)\b/giu, say: 'A vague link. Say what the connection is.' },
   { id: 'ing-tail', re: /, (?:highlighting|underscoring|emphasi[sz]ing|reflecting|symboli[sz]ing|showcasing|ensuring|fostering|cementing|solidifying|demonstrating|illustrating) [^.!?\n]{3,}/giu, say: 'Analysis tacked on with "-ing". Cut it, or make it a sentence that says something.' },
+  { id: 'refusal', re: /\b(I(?:'m| am) sorry,? but I (?:can(?:no|')t|am unable to)|I can(?:no|')t (?:assist|help) with (?:that|this))\b/giu, say: 'This reads like an assistant refusing a request. Keep it only if a character says it.' },
   { id: 'stiff-verb', re: /\b(utili[sz]e[sd]?|utili[sz]ing|commenc(?:e|es|ed|ing)|endeavou?r(?:s|ed|ing)?|facilitat(?:e|es|ed|ing))\b/giu, say: 'A stiff word. Use the plain one: use, start, try, help.' },
 ]
 
@@ -125,11 +126,19 @@ export const PAGE_SECTIONS = {
   'Promotional and advertisement-like language': { how: 'rule', rules: ['promo'] },
   'Statements about knowledge cutoffs': { how: 'rule', rules: ['knowledge-cutoff'] },
   'Section summaries': { how: 'rule', rules: ['summary-opener', 'summary-heading'] },
-  'Prompt refusal': { how: 'rule', rules: ['chatbot'] },
+  'Prompt refusal': { how: 'rule', rules: ['chatbot', 'refusal'] },
   'Overuse of em dashes': { how: 'rule', rules: ['em-dash', 'en-dash', 'double-hyphen', 'spaced-hyphen'], also: 'review', why: 'the reviewer also checks that commas did not simply take the place of the dashes' },
   'Abrupt cut offs': { how: 'review', why: 'a line that stops in the middle' },
   'Outdated access-date parameters': { how: 'n/a', why: 'about citations' },
   'Lexical diversity/elegant variation': { how: 'review', why: 'one name for one thing' },
+}
+
+/** The rules under which a project may allow a word. */
+export const ALLOWABLE = ['named-word', 'ai-vocabulary']
+
+/** The usable terms of an allow list: single words of three letters or more, in lower case. */
+export function allowedTerms(allow) {
+  return (allow || []).map(a => String(typeof a === 'string' ? a : a?.term || '').trim().toLowerCase()).filter(a => /^\p{L}{3,}$/u.test(a))
 }
 
 export const RULE_IDS = [...new Set([...RULES.map(r => r.id), ...NOTES.map(r => r.id), 'ai-vocabulary'])]
@@ -137,13 +146,25 @@ export const RULE_IDS = [...new Set([...RULES.map(r => r.id), ...NOTES.map(r => 
 // ---------------------------------------------------------------------------
 
 /** Turn "—" written out in a file into the character, so an escaped dash is still a dash. */
+const ENTITIES = { mdash: '—', ndash: '–', horbar: '―', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’' }
+
+/**
+ * Turn a character that is written out in a file into the character itself, so
+ * that a dash cannot hide: "—" in JSON or code, "&mdash;" or "&#8212;" in
+ * XML and HTML.
+ */
 export function decodeEscapes(text) {
-  return text.replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+  return text
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&#x([0-9a-fA-F]{2,6});/g, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d{2,7});/g, (_, d) => String.fromCodePoint(Number(d)))
+    .replace(/&([a-z]+);/g, (all, name) => ENTITIES[name] || all)
 }
 
 /** Blank out what the game fills in or interprets: {name}, %s, <b>. Length is kept, so positions still match. */
 function maskTokens(text) {
   return text
+    .replace(/<!--[\s\S]*?-->/g, m => m.replace(/[^\n]/g, ' '))
     .replace(/\{[^{}\n]{0,40}\}/g, m => ' '.repeat(m.length))
     .replace(/%(?:\d+\$)?[sdif]/g, m => ' '.repeat(m.length))
     .replace(/<\/?[A-Za-z][^<>\n]{0,60}>/g, m => ' '.repeat(m.length))
@@ -166,8 +187,14 @@ function countWords(text) {
  */
 export function lintText(raw, { plain = true, off = [], allow = [] } = {}) {
   const text = maskTokens(decodeEscapes(raw))
-  const allowed = allow.map(a => String(typeof a === 'string' ? a : a.term).toLowerCase()).filter(Boolean)
-  const isAllowed = match => allowed.some(a => match.toLowerCase().includes(a))
+  const allowed = allowedTerms(allow)
+  // A term is one word, and it excuses only that word under the two word rules.
+  // It cannot excuse a dash, a phrase or anything else.
+  const isAllowed = (match, rule) => {
+    if (!ALLOWABLE.includes(rule)) return false
+    const w = match.toLowerCase()
+    return allowed.some(a => w === a || w === a + 's' || w === a + 'es' || (a.endsWith('y') && w === a.slice(0, -1) + 'ies'))
+  }
   const errors = []
   const notes = []
   const run = (list, into) => {
@@ -176,7 +203,7 @@ export function lintText(raw, { plain = true, off = [], allow = [] } = {}) {
       rule.re.lastIndex = 0
       for (const m of text.matchAll(rule.re)) {
         const hit = m[1] ? m[0].slice(m[0].indexOf(m[1])) : m[0]
-        if (isAllowed(hit)) continue
+        if (isAllowed(hit.trim(), rule.id)) continue
         const index = m.index + (m[0].length - hit.length)
         into.push({ rule: rule.id, index, match: hit.trim(), excerpt: excerpt(text, index, hit.length), say: rule.say })
       }
@@ -187,7 +214,7 @@ export function lintText(raw, { plain = true, off = [], allow = [] } = {}) {
 
   const words = countWords(text)
   if (!off.includes('ai-vocabulary')) {
-    const hits = [...text.matchAll(WATCH_RE)].filter(m => !isAllowed(m[0]))
+    const hits = [...text.matchAll(WATCH_RE)].filter(m => !isAllowed(m[0], 'ai-vocabulary'))
     const limit = watchLimit(words)
     if (hits.length > limit) {
       const counts = {}
@@ -227,6 +254,30 @@ export function jsonStrings(value, where = '') {
   }
   walk(value, where, undefined)
   return out
+}
+
+const CODE_FILE = /\.(js|jsx|mjs|cjs|ts|tsx|py|cs|gd|lua|cpp|cc|c|h|hpp|java|kt|rs|go|swift|rb|php|html|vue|svelte)$/i
+const CODE_RULES = ['em-dash', 'en-dash', 'named-word']
+
+/**
+ * Text for the player belongs in the data files of the story tasks. This looks
+ * for what slipped into code anyway: string literals of three words or more,
+ * checked for dashes and the banned words only. Anything stricter would trip
+ * over ordinary code.
+ */
+export function lintCode(name, content, options = {}) {
+  if (!CODE_FILE.test(name)) return { strings: 0, violations: [] }
+  const violations = []
+  let strings = 0
+  const off = RULE_IDS.filter(id => !CODE_RULES.includes(id)).concat(options.off || [])
+  for (const m of content.matchAll(/"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\]|\\.)*)`/g)) {
+    const literal = m[1] ?? m[2] ?? m[3] ?? ''
+    if (literal.trim().split(/\s+/).length < 3) continue
+    strings++
+    const r = lintText(literal, { ...options, off })
+    for (const e of r.errors) violations.push({ rule: e.rule, where: `line ${lineOf(content, m.index)}`, match: e.match, excerpt: e.excerpt, say: 'Text for the player inside code. Move it to a text file of a story task, and refer to it by key. ' + e.say })
+  }
+  return { strings, violations }
 }
 
 function lineOf(text, index) {

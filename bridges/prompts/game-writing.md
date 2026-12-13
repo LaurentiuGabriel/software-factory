@@ -57,4 +57,6 @@ A rule can be wrong for one game: a tapestry that hangs in the great hall, an in
 { "allow": [{ "term": "tapestry", "reason": "The Weaver's tapestry is a quest item." }], "off": [] }
 ```
 
-Add a term only when it names a real thing in the game world, and give the reason. Do not use the file to get weak prose past the check.
+A term is one word. It excuses that word only, under the rules for banned and stock words: it cannot excuse a dash or a phrase. Add a term only when it names a real thing in the game world, and give the reason.
+
+Only the user switches a rule off. A writer or an editor never adds anything to `off`. The report of every run shows the allowed terms and the rules that are off.

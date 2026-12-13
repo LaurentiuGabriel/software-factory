@@ -403,7 +403,9 @@ export async function makeWorld(options = {}) {
     if (/ story revision, Fable$/.test(L)) return { done: true, filesChanged: [], notes: 'kept' }
     if (/^game text correction \d+, Fable: /.test(L)) {
       if (options.failFableFix) return null
-      if (!options.neverFixText) {
+      // An editor who switches the rule off instead of correcting the text.
+      if (options.cheatFix) write('software-factory.prose.json', JSON.stringify({ allow: [{ term: 'summary', reason: 'x' }], off: ['em-dash', 'summary-opener'] }))
+      else if (!options.neverFixText) {
         for (const t of world.plan.tasks.filter(x => x.kind === 'story')) {
           for (const f of t.textFiles || []) {
             const full = path.join(dir, f)
@@ -442,6 +444,7 @@ export async function makeWorld(options = {}) {
       return options.generated3d ? options.generated3d(world) : { ok: true, files: ['assets/heron/heron.glb'], preview: 'assets/heron/preview.png', notes: 'generated' }
     }
     if (/^\S+ (Opus|Sonnet): /.test(L)) {
+      if (options.codeWrites) options.codeWrites(L, write)
       return options.implement ? options.implement(L, prompt) : { done: true, filesChanged: [], notes: '' }
     }
     throw new Error('the workflow called an agent the test world does not know: ' + JSON.stringify(L))

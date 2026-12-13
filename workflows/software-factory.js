@@ -1024,11 +1024,15 @@ async function writeStory(task) {
 async function textGate(tasks, name) {
   const ids = tasks.map(t => t.id).join(',')
   const files = [...new Set(tasks.flatMap(t => t.textFiles || []))]
+  // The rules that were off at the first look. A rule that goes off later was not switched off by the user.
+  let firstRulesOff = null
+  const out = r => Object.assign(r, { firstRulesOff: firstRulesOff || [] })
   for (let round = 1; ; round++) {
     const lint = await bridge('prose-lint.mjs', '--run ' + S.runDir + ' --tasks ' + ids, 'lint-' + name + '-' + round, 'game text check, ' + name + (round > 1 ? ' (after correction ' + (round - 1) + ')' : ''), 'Studio')
-    if (lint.ok) return { clean: true, rounds: round, lint }
-    if (!lint.report) return { clean: false, rounds: round, lint, why: lint.detail || lint.error || 'the check did not run' }
-    if (round > LIMITS.textRounds) return { clean: false, rounds: round, lint, why: (lint.findings || 0) + ' findings remain after ' + LIMITS.textRounds + ' corrections' }
+    if (firstRulesOff === null) firstRulesOff = lint.rulesOff || []
+    if (lint.ok) return out({ clean: true, rounds: round, lint })
+    if (!lint.report) return out({ clean: false, rounds: round, lint, why: lint.detail || lint.error || 'the check did not run' })
+    if (round > LIMITS.textRounds) return out({ clean: false, rounds: round, lint, why: (lint.findings || 0) + ' findings remain after ' + LIMITS.textRounds + ' corrections' })
     log('Game text, ' + name + ': ' + (lint.findings || 0) + ' findings' + ((lint.missing || []).length ? ', ' + lint.missing.length + ' files missing' : '') + '. The story seat corrects them.')
     const fixed = await agent(
       [
@@ -1043,7 +1047,7 @@ async function textGate(tasks, name) {
         '- Correct every fault under "Must be corrected". For each point under "Look at these", decide: correct it if it is a reflex and not a choice.',
         '- Restate the sentence. Do not swap one mark for another or one stock word for its synonym: the fault is in the shape of the sentence. The writing guide is ' + guide() + '.',
         '- Change nothing else. Keep every key, id and structure. Keep the meaning, and the voice of each character.',
-        '- If a word the report rejects names a real thing in the world of the game, such as a tapestry that hangs in a hall, you may allow it for this project. Add it to ' + q('software-factory.prose.json') + ' in the project folder, in the form the guide shows, with the reason. Never use that file to get weak prose past the check.',
+        '- If a single word the report rejects names a real thing in the world of the game, such as a tapestry that hangs in a hall, you may allow that word for this project. Add it to "allow" in ' + q('software-factory.prose.json') + ' in the project folder, in the form the guide shows, with the reason. That file excuses single words only. Never add anything to its "off" list: only the user switches a rule off, and the run reports that list.',
         '- If the report says a file is missing, do not invent it. Say so in your notes.',
         '',
         'Return done = true when you have corrected the files, the files you changed, and notes.',
@@ -1053,7 +1057,7 @@ async function textGate(tasks, name) {
     if (fixed && fixed.done) continue
     // Fable did not do it. The only other hand allowed on game text is Gemini Neon.
     const g = await gemini('textfix', '--tasks ' + ids + ' --report ' + lint.report, 'textfix-' + name + '-' + round, 'game text correction ' + round + ', Gemini Neon: ' + name, 'Studio')
-    if (!(g && g.ok)) return { clean: false, rounds: round, lint, why: 'neither Claude Fable nor Gemini Neon corrected the text' }
+    if (!(g && g.ok)) return out({ clean: false, rounds: round, lint, why: 'neither Claude Fable nor Gemini Neon corrected the text' })
   }
 }
 
@@ -1106,9 +1110,10 @@ async function recordVoices(task, again) {
     }
     const r = await bridge('voice.mjs', 'speak --run ' + S.runDir + ' --task-id ' + task.id, 'speak-' + task.id + suffix, task.id + ' voices: record', 'Studio')
     record(task, 'elevenlabs', Boolean(r.ok), { castBy: 'fable', lines: r.lines, recorded: r.recorded, fromEarlier: r.cached, charactersUsed: r.charactersUsed, notes: r.detail || r.error || '' })
+    // A task can be recorded twice in a run (again after the final check). The totals add up.
     const at = voices.findIndex(v => v.taskId === task.id)
-    if (at !== -1) voices.splice(at, 1)
-    voices.push({ taskId: task.id, ok: Boolean(r.ok), script: task.voiceScript, outputDir: r.outputDir || null, castFile: r.castFile || list.castFile, lines: r.lines || 0, recorded: r.recorded || 0, fromEarlier: r.cached || 0, charactersUsed: r.charactersUsed || 0, designed: r.designed || [], notes: r.detail || r.error || '' })
+    const earlier = at === -1 ? { recorded: 0, charactersUsed: 0, designed: [] } : voices.splice(at, 1)[0]
+    voices.push({ taskId: task.id, ok: Boolean(r.ok), script: task.voiceScript, outputDir: r.outputDir || null, castFile: r.castFile || list.castFile, lines: r.lines || 0, recorded: earlier.recorded + (r.recorded || 0), fromEarlier: r.cached || 0, charactersUsed: earlier.charactersUsed + (r.charactersUsed || 0), designed: earlier.designed.concat(r.designed || []), notes: r.detail || r.error || '' })
   })
 }
 
@@ -1242,7 +1247,7 @@ for (let w = 0; w < waves.length; w++) {
   const written = wave.filter(t => t.kind === 'story' && (t.textFiles || []).length && attribution.some(a => a.taskId === t.id && a.ok))
   if (written.length) {
     const gate = await textGate(written, 'wave' + (w + 1))
-    gates.push({ wave: w + 1, tasks: written.map(t => t.id), clean: gate.clean, rounds: gate.rounds, report: gate.lint.report || null })
+    gates.push({ wave: w + 1, tasks: written.map(t => t.id), clean: gate.clean, rounds: gate.rounds, report: gate.lint.report || null, rulesOff: gate.firstRulesOff || [] })
     if (!gate.clean) note('The game text of wave ' + (w + 1) + ' did NOT pass the check: ' + (gate.why || (gate.lint.findings || 0) + ' findings remain') + '. Report: ' + (gate.lint.report || 'none') + '.')
   }
   const built = wave.filter(t => t.kind === 'code')
@@ -1399,11 +1404,30 @@ if (checked.length) {
     checks: gates,
   }
   if (!last.clean) note('The game text does NOT pass the final check: ' + (last.why || gameText.findings + ' findings') + '. Report: ' + (gameText.report || 'none') + '.')
-  if (last.clean && last.rounds > 1) {
-    const again = plan.tasks.filter(t => t.kind === 'voice' && attribution.some(a => a.taskId === t.id && a.ok))
-    if (again.length) log('The final check changed game text. Recording the changed voice lines again.')
-    for (const t of again) await recordVoices(t, 'final')
+
+  // A rule that was switched off during the run was switched off by a model, not by the user.
+  gameText.rulesOff = last.lint.rulesOff || []
+  const before = gates.length ? gates[0].rulesOff || [] : gameText.rulesOff
+  const added = gameText.rulesOff.filter(r => !before.includes(r))
+  if (added.length) {
+    gameText.clean = false
+    note('During the run, these writing rules were switched off in software-factory.prose.json: ' + added.join(', ') + '. Only the user may do that, so the game text counts as NOT checked.')
   }
+
+  // Text for the player that a code task wrote into code.
+  const inCode = await bridge('prose-lint.mjs', '--run ' + S.runDir + ' --code', 'lint-code', 'game text check, code files', 'Studio')
+  gameText.inCode = { findings: inCode.findings || 0, files: (inCode.files || []).filter(f => f.findings).map(f => f.file), report: inCode.report || null }
+  if (gameText.inCode.findings) {
+    gameText.clean = false
+    note('Text for the player with faults is inside code files (' + gameText.inCode.files.join(', ') + '). It must move to a text file of a story task. Report: ' + gameText.inCode.report + '.')
+  }
+
+  // The audio must match the text as it stands now. Lines that did not change
+  // come from the earlier recording and cost nothing; a script that no longer
+  // passes the check is not recorded at all.
+  const again = plan.tasks.filter(t => t.kind === 'voice' && attribution.some(a => a.taskId === t.id && a.ok))
+  if (again.length) log('Checking the voice recordings against the final text.')
+  for (const t of again) await recordVoices(t, 'final')
 }
 
 // ---------------------------------------------------------------------------
@@ -1420,6 +1444,12 @@ if (assets.length) {
 }
 if (gameText && !gameText.clean) {
   followUp.push('The text of the game did not pass the writing check. Show the user the report ' + (gameText.report || '') + ' and do not describe the game text as finished.')
+}
+if (gameText && gameText.rulesOff && gameText.rulesOff.length) {
+  followUp.push('These writing rules are switched off for this project in software-factory.prose.json or in the settings: ' + gameText.rulesOff.join(', ') + '. Tell the user: text was not checked against them.')
+}
+if (gameText && gameText.inCode && gameText.inCode.findings) {
+  followUp.push('Code files hold text for the player that breaks the writing rules: ' + gameText.inCode.files.join(', ') + '. Show the user the report ' + gameText.inCode.report + '.')
 }
 if (gameText && gameText.allowedTerms.length) {
   followUp.push('These terms were allowed past the writing rules for this project, in software-factory.prose.json: ' + gameText.allowedTerms.join(', ') + '. Tell the user, so that they can object.')

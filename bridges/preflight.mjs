@@ -14,7 +14,7 @@ import {
   HOME, loadConfig, parseArgs, resolveCommand, runProcess, tail, ensureOllama, ollamaTags, hasTag, findBlender,
   userHome, ensureFactoryDir, runBridge, finish,
 } from './lib.mjs'
-import { findKey, account } from './eleven.mjs'
+import { findKey, account, call } from './eleven.mjs'
 
 function stamp(d = new Date()) {
   const p = n => String(n).padStart(2, '0')
@@ -122,11 +122,20 @@ async function checkEleven(cfg, cwd, live) {
     seat.detail = a.error
     return seat
   }
+  // Can this key list voices? If not, casting needs the voices from the settings.
+  const probe = await call(cfg, found.key, 'GET', '/v2/voices?page_size=1', { timeoutMs: 20000 })
+  seat.canListVoices = probe.ok
+  const library = (cfg.elevenlabs.voiceLibrary || []).length
+  const casting = probe.ok || !probe.scoped
+    ? ''
+    : library
+      ? `. It may not list voices, so characters are cast from the ${library} voices in elevenlabs.voiceLibrary.`
+      : '. It may not list voices and elevenlabs.voiceLibrary is empty: voice tasks will fail until the key gets the "Voices: read" permission or the library is filled.'
   seat.ok = true
   seat.charactersLeft = a.left
-  seat.detail = a.unknown
+  seat.detail = (a.unknown
     ? `key from ${found.source}; it is a restricted key that may not read the account, so the remaining quota is unknown`
-    : `key from ${found.source}; ${a.left} characters left on the ${a.tier} plan`
+    : `key from ${found.source}; ${a.left} characters left on the ${a.tier} plan`) + casting
   return seat
 }
 

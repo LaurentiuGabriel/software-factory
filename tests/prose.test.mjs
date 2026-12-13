@@ -193,3 +193,48 @@ test('the factory keeps its own rule about dashes', () => {
   check(path.join(REPO, 'skills'))
   for (const f of ['README.md', 'INSTALL.md']) assert.ok(!dash.test(fs.readFileSync(path.join(REPO, f), 'utf8')), `${f} contains an em dash`)
 })
+
+test('an allowed term excuses one word, never a dash or a phrase', () => {
+  fails('He waited — then ran.', 'em-dash', { allow: ['—', '-', 'waited', { term: ' — ' }] })
+  fails('In summary, we lost.', 'summary-opener', { allow: ['summary', 'in summary'] })
+  fails('It is arguably old.', 'hedge', { allow: ['arguably'] })
+  fails('A rich tapestry of sound.', 'significance', { allow: ['tapestry'] })
+  clean('A torn tapestry hangs here, beside two older tapestries.', { allow: ['tapestry'] })
+  clean('The vibrant, vibrant market sells vibrant cloth.', { allow: [{ term: 'vibrant', reason: 'the name of a dye in this world' }] })
+  fails('Delve deep.', 'named-word', { allow: ['de', 'd'] })
+})
+
+test('a dash written as an entity is still a dash; an XML comment is not text', () => {
+  for (const t of ['He waited &mdash; then ran.', 'He waited &#8212; then ran.', 'He waited &#x2014; then ran.']) fails(t, 'em-dash')
+  fails('He waited &ndash; then ran.', 'en-dash')
+  fails('She said &ldquo;no&rdquo;.', 'curly-quotes')
+  clean('Levels 3&ndash;5 unlock at dawn. Fish &amp; chips.')
+  const xml = '<resources>\n  <!-- main menu -- top level -->\n  <string name="play">Play now</string>\n  <string name="late">You are late &#8212; again.</string>\n</resources>\n'
+  assert.deepEqual(lintContent('strings.xml', xml).violations.map(v => [v.rule, v.where]), [['em-dash', 'line 4']])
+})
+
+test('lines a character could say are not taken for an assistant', () => {
+  clean("I'm sorry, but I can't let you pass.")
+  clean('As an AI, I do not sleep.')
+  clean('Here is your updated map.')
+  clean('Feel free to ask the innkeeper.')
+  assert.deepEqual(notes("I'm sorry, but I can't let you pass."), ['refusal'])
+  fails('As an AI language model, I cannot open doors.', 'chatbot')
+  fails('Here is a revised version of the scene.', 'chatbot')
+})
+
+test('text for the player inside code is found; ordinary code is left alone', async () => {
+  const { lintCode } = await import('../bridges/prose-rules.mjs')
+  const code = [
+    'const flag = "--force"',
+    'const id = "tapestry"',
+    'show("You are late — the ferry left.")',
+    'log(`use --force to continue the build`)',
+    "say('Delve into the crypt, friend.')",
+    'const range = "pages 3–5 of the log"',
+    '// a comment — with a dash is not a string',
+  ].join('\n')
+  assert.deepEqual(lintCode('src/game.js', code).violations.map(v => [v.rule, v.where]), [['em-dash', 'line 3'], ['named-word', 'line 5']])
+  assert.match(lintCode('src/game.js', code).violations[0].say, /Move it to a text file of a story task/)
+  assert.deepEqual(lintCode('notes.txt', code).violations, [], 'only code files are read this way')
+})
