@@ -30,6 +30,14 @@ test('project install: the workflow, the bridges and the skill land under .claud
     'software-factory/bridges/prompts/planning.md',
     'software-factory/bridges/prompts/blender-contract.md',
     'skills/software-factory-3d-feedback/SKILL.md',
+    'skills/software-factory-ableton/SKILL.md',
+    'software-factory/bridges/prose-lint.mjs',
+    'software-factory/bridges/prose-rules.mjs',
+    'software-factory/bridges/voice.mjs',
+    'software-factory/bridges/music.mjs',
+    'software-factory/bridges/eleven.mjs',
+    'software-factory/bridges/prompts/game-writing.md',
+    'software-factory/bridges/prompts/game-studio.md',
   ]) {
     assert.ok(fs.existsSync(path.join(claude, f)), 'missing ' + f)
   }
@@ -112,7 +120,7 @@ test('the shipped configuration names the models the factory was specified with'
 })
 
 test('nothing in the repository carries a machine path or a secret', () => {
-  const bad = /C:[\\/]+Users[\\/]|[\\/]home[\\/][a-z]+[\\/]|AppData|@gmail\.com|sk-ant-|ghp_[A-Za-z0-9]{20}/
+  const bad = /C:[\\/]+Users[\\/]|[\\/]home[\\/][a-z]+[\\/]|AppData|@gmail\.com|sk-ant-|sk_[A-Za-z0-9]{20}|ghp_[A-Za-z0-9]{20}/
   const skip = new Set(['.git', 'node_modules', '.factory'])
   const walk = dir => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

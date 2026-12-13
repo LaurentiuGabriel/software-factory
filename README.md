@@ -7,6 +7,7 @@ A [Claude Code workflow](https://code.claude.com/docs/en/workflows) in which sev
 - **Building.** Claude Opus takes the complex tasks, Claude Sonnet the medium ones, and a local Qwen 3.8 the simple ones.
 - **3D models.** Claude Fable and Gemini Neon each model the asset in Blender, review each other, and Fable finishes it.
 - **Tests.** Qwen drafts the tests of every feature, Sonnet completes and runs them, and the whole suite must pass before the run ends.
+- **Games.** When the request is a game, a [game studio](#game-studio) opens: Fable and Gemini Neon write the story, ElevenLabs records the voices, Fable composes the music, and every word the player reads is checked against a set of writing rules.
 
 ```mermaid
 flowchart TD
@@ -25,7 +26,8 @@ flowchart TD
     W --> C2[medium<br/>Sonnet]
     W --> C3[simple<br/>Qwen 3.8, checked by Sonnet]
     W --> C4[3D<br/>Fable and Gemini Neon]
-    C1 & C2 & C3 & C4 --> IG[Integration check<br/>Sonnet, after every wave]
+    W --> C5[Game studio<br/>story, voices, music]
+    C1 & C2 & C3 & C4 & C5 --> IG[Integration check<br/>Sonnet, after every wave]
     IG --> T1[Tests per feature<br/>Qwen drafts, Sonnet completes and runs]
     T1 --> RG[Regression<br/>whole suite until green]
     RG --> OUT([Report: who did what])
@@ -45,6 +47,11 @@ flowchart TD
 | Simple tasks | Qwen 3.8 | opencode, with the model served by Ollama |
 | Check of Qwen's work, integration checks | Claude Sonnet | Claude Code agent |
 | 3D modelling | Claude Fable and Gemini Neon | Claude Code agent, and `agy` |
+| Story and all game text | Claude Fable, reviewed by Gemini Neon | Claude Code agent, and `agy` |
+| Generated 3D assets | Local image and 3D generators, run by Claude Fable | The `text-to-3d-asset` skill |
+| Voice casting | Claude Fable | Claude Code agent |
+| Voice lines | ElevenLabs | ElevenLabs API |
+| Music | Claude Fable composes; ElevenLabs Music produces | Claude Code agent, and the ElevenLabs API |
 | Test drafts | Qwen 3.8 | opencode + Ollama |
 | Test completion, regression | Claude Sonnet (Opus on the last round) | Claude Code agents |
 
@@ -56,6 +63,7 @@ The Claude models are named by alias (`opus`, `fable`, `sonnet`, `haiku`), so th
 - **Antigravity CLI** for the Gemini Neon seat. It is a separate install from the Antigravity desktop app: `winget install Google.AntigravityCLI`. Sign in once with an interactive `agy` session.
 - **opencode** and **Ollama** for the Qwen seat, with the model pulled: `ollama pull qwen3.8:27b`.
 - **Blender 4** for 3D tasks. Without it the scripts are written but not run.
+- **An ElevenLabs API key** for the voices and the music of a game. Without it the story is still written and the music is still composed, but nothing is recorded.
 
 A seat that is not ready does not stop the factory. See [When a seat is missing](#when-a-seat-is-missing).
 
@@ -123,6 +131,71 @@ At the end, Claude shows you the preview and asks whether you are satisfied. If 
 - For a specific defect, it corrects the Blender script.
 - For the whole look, it frees the GPU and hands the asset to `text-to-3d-asset`, which generates it with local image and 3D models. Your first version is kept.
 
+## Game studio
+
+The studio opens by itself when the brief says the request is a video game. A plan for a game has three more kinds of task besides code and 3D.
+
+| Kind | What happens |
+|---|---|
+| `story` | Fable writes the storyline and every text the player reads or hears. Gemini Neon reviews it, and Fable revises. If Fable fails, Gemini Neon writes. No other model writes game text: if both fail, the task fails. |
+| `3d` | Each asset has a route. `procedural`: Fable and Gemini Neon write Blender scripts, as described above. `generated`: Fable runs the `text-to-3d-asset` skill, which turns a prompt into an image and the image into a textured mesh on the local graphics card. If the generators are missing, the asset is made by the procedural route. |
+| `voice` | Fable gives each character a voice from your ElevenLabs account. The bridge records each line of a voice script as one audio file. |
+| `music` | Fable writes a score and a description of the piece. The bridge writes the score as a MIDI file, and ElevenLabs Music produces the audio from the description. |
+
+### The writing rules
+
+All text for the player lives in data files that story tasks own. Code refers to it by key, and a plan in which a code task owns game text is rejected.
+
+A program checks every text file after it is written and once more at the end of the run:
+
+- no em dash, and nothing typed in its place (an en dash, two hyphens, a hyphen with spaces);
+- no closing summary ("In summary", "Overall,", "Ultimately,", a "Conclusion" section);
+- none of the words delve, tapestry, furthermore, moreover;
+- no hedging phrase ("it is important to note", "arguably", "to some extent", "it seems that");
+- no inflated importance, advertising language or borrowed authority ("stands as a testament", "nestled in", "experts argue");
+- nothing left over from a chat, no placeholders, no Markdown or emoji in strings, straight quotation marks;
+- only a few stock words for the length of the text (vibrant, pivotal, intricate, showcase and the like).
+
+The rules come from your own list and from [Wikipedia: Signs of AI writing](https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing). Every section of that page is either a rule here, a point the reviewing model checks, or marked as not applicable to a game. The writers and reviewers work from [game-writing.md](bridges/prompts/game-writing.md), which also covers what no program can judge: threes by reflex, "not just X, but Y", analysis tacked on with "-ing", one name for one thing.
+
+When a file fails, Fable corrects it and it is checked again, up to three times. If it still fails, the run is reported as not ok. Voice lines are recorded only from a file that passed and has not changed since.
+
+Plain doubt in dialogue ("maybe", "perhaps", "it might not hold") is not a fault for the program: characters say such things. The reviewer decides.
+
+A project can allow a term that is a real thing in its world, or switch a rule off, in `software-factory.prose.json`:
+
+```json
+{ "allow": [{ "term": "tapestry", "reason": "The Weaver's tapestry is a quest item." }], "off": ["curly-quotes"] }
+```
+
+The report of a run lists every allowed term.
+
+To check any file yourself:
+
+```
+node bridges/prose-lint.mjs --file data/dialogue.json
+```
+
+### Voices and what they cost
+
+Recording costs ElevenLabs credits for each character of text. The bridge:
+
+- records nothing above `elevenlabs.maxCharactersPerRun` (15,000 by default), and nothing the account cannot pay for;
+- never records a line twice: a line whose voice and text are unchanged is taken from the earlier recording;
+- creates a new voice in your account only if you set `elevenlabs.allowVoiceDesign` to `true`.
+
+The key is read from `ELEVENLABS_API_KEY`, a `.env` file in the project, or the file named in `elevenlabs.keyFile`. It is never written to a file, a log or a prompt.
+
+A restricted key works if it has the text-to-speech permission. If it may not list voices, put the voices to choose from in `elevenlabs.voiceLibrary`.
+
+### Music and Ableton Live
+
+Every piece gets a score (`<name>.score.json`) and a MIDI file (`<name>.mid`), with or without a key. The MIDI file opens in Ableton Live or any other music program.
+
+To produce a piece in Ableton Live, say so after the run. The `software-factory-ableton` skill lays the score out in Live through the Ableton MCP server: tracks, clips, notes, tempo and instruments. You mix and export. The server cannot render audio, so Ableton is not part of the automatic run.
+
+Check the licence terms of your ElevenLabs plan before you ship generated music in a game.
+
 ## When a seat is missing
 
 Preflight checks each seat before any work depends on it. For Gemini Neon it makes a real round trip through `agy`. For Qwen it checks that opencode is installed, that Ollama answers and that the model is there. A seat that fails stays empty, and the report says so. No other model is put in its place under its name.
@@ -131,6 +204,8 @@ Preflight checks each seat before any work depends on it. For Gemini Neon it mak
 |---|---|
 | Gemini Neon | Opus and Fable plan and review without it. 3D assets are made by Fable alone. |
 | Qwen 3.8 | Simple tasks go to Sonnet, and Sonnet writes the tests from the start. Each task shows that it was meant for Qwen. |
+| ElevenLabs | No voice is recorded and no audio is produced. The voice and music tasks are reported as not done. Story, casting sheet, score and MIDI file are still made. |
+| The 3D generators | Assets on the `generated` route are made by the procedural route. |
 
 The same applies during a run:
 
@@ -156,12 +231,20 @@ Settings are in `factory.config.json`, next to the installed bridges (`.claude/s
 | `bigFiles.minLines`, `minBytes` | `800`, `60000` | A file over either limit counts as big |
 | `bigFiles.maxDigests` | `12` | Most big files digested in one run |
 | `threeD.blender` | `null` | Path to Blender. `null` finds it; `false` switches it off. |
+| `elevenlabs.keyFile` | `null` | A file with the line `ELEVENLABS_API_KEY=...` |
+| `elevenlabs.ttsModel` | `eleven_multilingual_v2` | The model for voice lines |
+| `elevenlabs.maxCharactersPerRun` | `15000` | Most characters of text recorded in one run |
+| `elevenlabs.allowVoiceDesign` | `false` | Whether a new voice may be created in your account |
+| `elevenlabs.voiceLibrary` | `[]` | Voices to cast from when the key may not list voices: `voice_id`, `name`, `description` |
+| `elevenlabs.musicModel` | `music_v2_5` | The model for music |
+| `elevenlabs.maxMusicSecondsPerRun` | `600` | Most seconds of music produced in one run |
+| `gameText.rulesOff`, `gameText.allow` | `[]` | Writing rules switched off, and terms allowed, for every project |
 
 **Context length.** opencode's own prompt does not fit Ollama's default context window. On first use the factory creates a variant of the model with the configured window, for example `qwen3.8-sf32k:27b`. The variant shares the weights of the original.
 
 **Qwen on another machine.** Run Ollama there with `OLLAMA_HOST=0.0.0.0`, and set `qwen.ollamaUrl` to that machine, for example `http://192.168.1.20:11434`. opencode stays on the machine where Claude Code runs: only the model's computation moves.
 
-**One GPU.** The factory sends Qwen one job at a time, however many tasks are waiting.
+**One GPU.** The factory sends Qwen one job at a time, however many tasks are waiting. The 3D generators wait in the same queue, and Qwen is unloaded before they start.
 
 ## Safety
 
@@ -169,6 +252,7 @@ Settings are in `factory.config.json`, next to the installed bridges (`.claude/s
 - **Qwen** may edit files inside the project. Shell commands, web access and paths outside the project are denied in the opencode configuration the bridge writes.
 - **No task text on a command line.** Each bridge writes the prompt to a file and passes the CLI one fixed sentence that points at it.
 - **Ids and paths from the plan are checked** before they are used. A model wrote the plan.
+- **ElevenLabs** is called only for a game, and only by the voice and music bridges. They hold the limits described under [Voices and what they cost](#voices-and-what-they-cost).
 - **Nothing is committed.** The factory changes your working tree and leaves git to you.
 
 ## Cost
@@ -190,6 +274,7 @@ The suite runs the real workflow script and the real bridges. Only the models ar
 | `workflows/software-factory.js` | The workflow script |
 | `bridges/` | The programs that call Gemini Neon and Qwen, and their prompt templates |
 | `skills/software-factory-3d-feedback/` | The skill for a 3D asset that does not satisfy |
+| `skills/software-factory-ableton/` | The skill that lays a composed score out in Ableton Live |
 | `factory.config.json` | Default settings |
 | `install.mjs` | The installer |
 | `INSTALL.md` | Step-by-step installation and first run |

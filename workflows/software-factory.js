@@ -1,7 +1,7 @@
 export const meta = {
   name: 'software-factory',
-  description: 'Plan with Opus, Fable and Gemini Neon; build with Opus, Sonnet or local Qwen by task complexity; model 3D with Fable and Gemini; test every feature with Qwen and Sonnet',
-  whenToUse: 'A feature or project that is worth a reviewed plan before it is built. Pass the request as text, or { request, mode } where mode is "full" (default), "plan", "build" or "preflight".',
+  description: 'Plan with Opus, Fable and Gemini Neon; build with Opus, Sonnet or local Qwen by task complexity; for games, a studio writes the story, models 3D, records voices and makes music; every feature gets tests',
+  whenToUse: 'A feature, a project or a game that is worth a reviewed plan before it is built. Pass the request as text, or { request, mode } where mode is "full" (default), "plan", "build" or "preflight".',
   phases: [
     { title: 'Preflight', detail: 'check the Gemini and Qwen seats, open the run folder', model: 'haiku' },
     { title: 'Brief', detail: 'record the request and the project facts, find the big files', model: 'haiku' },
@@ -10,6 +10,7 @@ export const meta = {
     { title: 'Cross-review', detail: 'each planner reviews the other two plans' },
     { title: 'Synthesize', detail: 'Fable merges the plans; Opus and Gemini Neon sign off', model: 'fable' },
     { title: 'Implement', detail: 'complex tasks: Opus. medium: Sonnet. simple: Qwen. 3D: Fable and Gemini Neon' },
+    { title: 'Studio', detail: 'games: story by Fable and Gemini Neon, game-text check, ElevenLabs voices, music' },
     { title: 'Test', detail: 'Qwen drafts the tests of each feature, Sonnet completes and runs them' },
     { title: 'Regression', detail: 'run the whole suite and repair until it passes', model: 'sonnet' },
   ],
@@ -25,7 +26,9 @@ const FACTORY_HOME = '.claude/software-factory'
 const input = typeof args === 'string' ? { request: args } : args && typeof args === 'object' && !Array.isArray(args) ? args : {}
 const MODE = input.mode || 'full'
 const REQUEST = String(input.request || '').trim()
-const LIMITS = Object.assign({ planRevisions: 1, qwenRetries: 1, regressionRounds: 3, seatStrikes: 2 }, input.limits || {})
+const LIMITS = Object.assign({ planRevisions: 1, qwenRetries: 1, regressionRounds: 3, seatStrikes: 2, textRounds: 3 }, input.limits || {})
+// The game studio. The brief turns it on when the request is a game; { studio: "game" } forces it.
+let GAME = input.studio === 'game'
 const WAIT_SECONDS = 540
 const MAX_WAIT_ROUNDS = 40
 
@@ -66,6 +69,7 @@ const BRIEF = obj({
   testCommand: str,
   greenfield: bool,
   involves3d: bool,
+  game: bool,
   bigFiles: { type: 'array', items: obj({ path: str, lines: { type: 'number' }, why: str }) },
   droppedBigFiles: { type: 'number' },
 }, ['stack', 'testCommand', 'greenfield', 'involves3d', 'bigFiles'])
@@ -82,7 +86,7 @@ const PLAN = obj({
       featureId: str,
       title: str,
       description: str,
-      kind: { type: 'string', enum: ['code', '3d'] },
+      kind: { type: 'string', enum: ['code', '3d', 'story', 'voice', 'music'] },
       complexity: { type: 'string', enum: ['complex', 'medium', 'simple'] },
       files: strs,
       dependsOn: strs,
@@ -90,6 +94,13 @@ const PLAN = obj({
       assetName: str,
       assetOutputDir: str,
       assetBrief: str,
+      assetRoute: { type: 'string', enum: ['', 'procedural', 'generated'] },
+      textFiles: strs,
+      voiceScript: str,
+      musicName: str,
+      musicOutputDir: str,
+      musicBrief: str,
+      musicSeconds: { type: 'number' },
     }, ['id', 'featureId', 'title', 'description', 'kind', 'complexity', 'files', 'dependsOn', 'acceptance']),
   },
 })
@@ -105,6 +116,7 @@ const ASSET_FINAL = obj({
   preview: str,
   notes: str,
 }, ['ok', 'chosen', 'files', 'notes'])
+const GENERATED = obj({ ok: bool, files: strs, preview: str, notes: str }, ['ok', 'files', 'notes'])
 const TESTS = obj({ testFiles: strs, passing: bool, implBugs: strs, notes: str })
 const REGRESSION = obj({ green: bool, command: str, failing: strs, fixed: strs, summary: str }, ['green', 'failing', 'summary'])
 
@@ -164,6 +176,23 @@ function schedule(tasks) {
   return waves
 }
 
+const KINDS = ['code', '3d', 'story', 'voice', 'music']
+
+/** True if `task` waits for the task `targetId`, directly or through other tasks. */
+function dependsOn(tasks, task, targetId) {
+  const seen = new Set()
+  const stack = (task.dependsOn || []).slice()
+  while (stack.length) {
+    const id = stack.pop()
+    if (id === targetId) return true
+    if (seen.has(id)) continue
+    seen.add(id)
+    const t = tasks.find(x => x.id === id)
+    if (t) stack.push(...(t.dependsOn || []))
+  }
+  return false
+}
+
 function validatePlan(plan) {
   const problems = []
   if (!plan || !Array.isArray(plan.features) || !Array.isArray(plan.tasks)) return ['The plan has no features or no tasks.']
@@ -189,10 +218,32 @@ function validatePlan(plan) {
       else if (!taskIds.has(d)) problems.push('Task ' + t.id + ' depends on the unknown task ' + JSON.stringify(d) + '.')
     }
     for (const f of t.files || []) if (badPath(f)) problems.push('Task ' + t.id + ': file ' + JSON.stringify(f) + ' must be a path inside the project, without "..".')
+    if (!KINDS.includes(t.kind)) problems.push('Task ' + t.id + ' has the unknown kind ' + JSON.stringify(t.kind) + '.')
+    const owned = (t.files || []).map(normPath)
+    for (const f of t.textFiles || []) {
+      if (badPath(f)) problems.push('Task ' + t.id + ': text file ' + JSON.stringify(f) + ' must be a path inside the project.')
+      else if (!owned.includes(normPath(f))) problems.push('Task ' + t.id + ': text file ' + JSON.stringify(f) + ' must also be listed in its "files".')
+    }
+    // Text for the player is written by the story seat only: Claude Fable or Gemini Neon.
+    if (t.kind !== 'story' && (t.textFiles || []).length) {
+      problems.push('Task ' + t.id + ' is a ' + t.kind + ' task but lists text files. Only story tasks own text for the player: move these files to a story task, and let the code refer to the text by key.')
+    }
     if (t.kind === '3d') {
       if (!ID.test(t.assetName || '')) problems.push('3D task ' + t.id + ' needs an assetName of 1-20 letters, digits, "-" or "_".')
       if (badPath(t.assetOutputDir)) problems.push('3D task ' + t.id + ' needs an assetOutputDir inside the project.')
       if (!String(t.assetBrief || '').trim()) problems.push('3D task ' + t.id + ' needs an assetBrief.')
+    } else if (t.kind === 'voice') {
+      if (badPath(t.voiceScript)) problems.push('Voice task ' + t.id + ' needs a voiceScript: the path of a voice script inside the project.')
+      else {
+        const writer = plan.tasks.find(o => o.kind === 'story' && (o.textFiles || []).map(normPath).includes(normPath(t.voiceScript)))
+        if (!writer) problems.push('Voice task ' + t.id + ': the voice script ' + JSON.stringify(t.voiceScript) + ' must be a text file of a story task, so that it is written by the story seat and checked.')
+        else if (!dependsOn(plan.tasks, t, writer.id)) problems.push('Voice task ' + t.id + ' must depend on ' + writer.id + ', the story task that writes its voice script.')
+      }
+    } else if (t.kind === 'music') {
+      if (!ID.test(t.musicName || '')) problems.push('Music task ' + t.id + ' needs a musicName of 1-20 letters, digits, "-" or "_".')
+      if (badPath(t.musicOutputDir)) problems.push('Music task ' + t.id + ' needs a musicOutputDir inside the project.')
+      if (!String(t.musicBrief || '').trim()) problems.push('Music task ' + t.id + ' needs a musicBrief.')
+      if (!(t.musicSeconds >= 3 && t.musicSeconds <= 600)) problems.push('Music task ' + t.id + ' needs musicSeconds between 3 and 600.')
     } else if (!(t.files || []).length) {
       problems.push('Task ' + t.id + ' names no files.')
     }
@@ -206,7 +257,8 @@ function validatePlan(plan) {
 
 /** Which seat a task goes to. Qwen takes simple tasks only while its seat works. */
 function laneOf(task) {
-  if (task.kind === '3d') return '3d'
+  // The kind comes first: a story task never goes to a code model, however it is graded.
+  if (task.kind !== 'code') return task.kind
   if (task.complexity === 'complex') return 'opus'
   if (task.complexity === 'medium') return 'sonnet'
   return S.seats.qwen && S.seats.qwen.ok ? 'qwen' : 'sonnet'
@@ -330,7 +382,7 @@ async function persistJson(name, value, phaseName) {
 // ---------------------------------------------------------------------------
 // Prompts for the Claude seats
 
-const SEAT_NAME = { opus: 'Claude Opus', fable: 'Claude Fable', gemini: 'Gemini Neon', sonnet: 'Claude Sonnet', qwen: 'Qwen' }
+const SEAT_NAME = { opus: 'Claude Opus', fable: 'Claude Fable', gemini: 'Gemini Neon', sonnet: 'Claude Sonnet', qwen: 'Qwen', elevenlabs: 'ElevenLabs' }
 const prompts = () => S.home + '/bridges/prompts'
 const teamLine = () =>
   'You are part of the Software Factory: a team of models that plans, builds and tests one request together. ' +
@@ -405,7 +457,8 @@ phase('Preflight')
   S.bigFiles = pre.bigFiles || { maxDigests: 12 }
   S.runDir = reuse ? String(input.runDir).replace(/\\/g, '/').replace(/\/$/, '') : pre.runDir
   S.runId = reuse ? S.runDir.split('/').pop() : pre.runId
-  for (const seat of ['gemini', 'qwen']) {
+  if (!S.seats.elevenlabs) S.seats.elevenlabs = { ok: false, via: 'ElevenLabs API', model: '', detail: 'not checked' }
+  for (const seat of ['gemini', 'qwen', 'elevenlabs']) {
     const s = S.seats[seat]
     log(SEAT_NAME[seat] + ' (' + s.via + ', ' + s.model + '): ' + (s.ok ? 'ready' : 'NOT AVAILABLE. ' + s.detail))
   }
@@ -445,13 +498,19 @@ if (MODE !== 'build') {
       '   - Conventions and constraints: rules from the README or other project documents that the work must respect.',
       '   - Big files: the files from the list that matter for this request, with their line counts. Say that their digests are in ' + q(S.runDir + '/digests/') + '.',
       '   - 3D work: whether the request needs a 3D model, and which.',
-      '4. Return the facts below.',
+      '   - Game: whether the request is to make or extend a video game, and what the game needs besides code: a story, 3D assets, voices, music.',
+      '4. Return the facts below. Return game = true only for a video game.',
       '',
       'For bigFiles, return only files that a planner must understand for this request, the most relevant first, at most ' + S.bigFiles.maxDigests + '. Put the number of other relevant big files that you left out in droppedBigFiles. For testCommand, return the one command that runs the whole test suite, or an empty string if the project has none.',
     ].join('\n'),
     { label: 'brief', phase: 'Brief', model: 'haiku', schema: BRIEF },
   )
   if (!brief) return { ok: false, error: 'The brief could not be written.', runDir: S.runDir }
+  GAME = GAME || Boolean(brief.game)
+  if (GAME) log('This is a game: the game studio is open (story, 3D, voices, music).')
+  // The planners of a game also read the studio guide. Gemini gets it through its bridge.
+  const studioLine = GAME ? ' This request is for a game: read ' + q(prompts() + '/game-studio.md') + ' as well. It says how the factory makes the story, the 3D assets, the voices and the music, and how to plan them.' : ''
+  const gameFlag = GAME ? '--game' : ''
   if (brief.droppedBigFiles) note(brief.droppedBigFiles + ' more big files looked relevant but were not digested (limit ' + S.bigFiles.maxDigests + ').')
 
   phase('Digest')
@@ -498,7 +557,7 @@ if (MODE !== 'build') {
       [
         teamLine(),
         '',
-        'You are ' + SEAT_NAME[seat] + ', one of the three planners. Your instructions are in ' + q(prompts() + '/planning.md') + '. Read them first, then the brief.',
+        'You are ' + SEAT_NAME[seat] + ', one of the three planners. Your instructions are in ' + q(prompts() + '/planning.md') + '. Read them first, then the brief.' + studioLine,
         '',
         digestList,
         '',
@@ -511,7 +570,7 @@ if (MODE !== 'build') {
   const drafted = await parallel([
     claudePlanner('opus'),
     claudePlanner('fable'),
-    () => gemini('plan', '', 'plan', 'plan: Gemini Neon', 'Plan').then(r => (r && r.ok ? { seat: 'gemini', path: r.path, summary: '' } : null)),
+    () => gemini('plan', gameFlag, 'plan', 'plan: Gemini Neon', 'Plan').then(r => (r && r.ok ? { seat: 'gemini', path: r.path, summary: '' } : null)),
   ])
   const plans = drafted.filter(Boolean)
   for (const seat of ['opus', 'fable']) if (!plans.some(p => p.seat === seat)) note(SEAT_NAME[seat] + ' did not deliver a plan.')
@@ -526,7 +585,7 @@ if (MODE !== 'build') {
       [
         teamLine(),
         '',
-        'You are ' + SEAT_NAME[seat] + ', one of the three planners. Review the plans of the other planners. Your instructions are in ' + q(prompts() + '/reviewing.md') + '. Read them first.',
+        'You are ' + SEAT_NAME[seat] + ', one of the three planners. Review the plans of the other planners. Your instructions are in ' + q(prompts() + '/reviewing.md') + '. Read them first.' + studioLine,
         '',
         'The plans to review:',
         othersOf(seat).map(p => '- ' + SEAT_NAME[p.seat] + ': ' + q(p.path)).join('\n'),
@@ -542,7 +601,7 @@ if (MODE !== 'build') {
   const reviewers = []
   for (const seat of ['opus', 'fable']) if (othersOf(seat).length) reviewers.push(claudeReviewer(seat))
   if (othersOf('gemini').length) {
-    reviewers.push(() => gemini('review', '', 'review', 'review by Gemini Neon', 'Cross-review').then(r => (r && r.ok ? { seat: 'gemini', path: r.path } : null)))
+    reviewers.push(() => gemini('review', gameFlag, 'review', 'review by Gemini Neon', 'Cross-review').then(r => (r && r.ok ? { seat: 'gemini', path: r.path } : null)))
   }
   const reviews = (await parallel(reviewers)).filter(Boolean)
   if (plans.length < 2) note('Only one plan was delivered, so there was little to cross-review.')
@@ -558,7 +617,12 @@ if (MODE !== 'build') {
     '- "dependsOn" holds the ids of the tasks that must be finished first. Add a dependency only where it is real: tasks without one run in parallel.',
     '- A task is small enough for one developer to finish in one sitting. Its description must be complete by itself: the developer reads the task, not the discussion.',
     '- "complexity" decides who builds the task. complex: design across the system, concurrency, security, a hard algorithm or large unknowns (Claude Opus). medium: well-specified work across several files (Claude Sonnet). simple: a contained change in one or two files with a specification so clear that a small local model can do it without asking anything (Qwen).',
-    '- "kind" is "3d" for a task that builds a 3D model, and "code" for all others. A 3D task also needs assetName (letters, digits, "-" and "_" only), assetOutputDir (a folder in the project) and assetBrief: the shape, the size in metres, the style, the materials, the triangle budget and the engine it is for, complete enough to model from. For a code task leave these three empty.',
+    '- "kind" decides who does the task, before its complexity. "code": the software. "3d": a 3D model. "story": the storyline and every text the player reads or hears. "voice": recorded voice lines. "music": a piece of music. Use "story", "voice" and "music" only for a game.',
+    '- A 3D task also needs assetName (letters, digits, "-" and "_" only), assetOutputDir (a folder in the project) and assetBrief: the shape, the size in metres, the style, the materials, the triangle budget and the engine it is for, complete enough to model from. Give assetRoute: "procedural" for a Blender script (hard surfaces, simple shapes), or "generated" for the local image-to-3D generators (creatures, characters, organic shapes). Its "files" stays empty.',
+    '- A story task lists every file it writes in "files". In "textFiles" it lists those of them that hold text for the player: dialogue, interface strings, voice scripts. A design document such as a story outline is in "files" only. Only story tasks may have "textFiles": all text for the player is in data files that story tasks own, and code refers to it by key.',
+    '- A voice task gives "voiceScript": the path of a voice script that a story task lists in its "textFiles". It depends on that story task. Its "files" stays empty.',
+    '- A music task gives musicName (letters, digits, "-" and "_" only), musicOutputDir, musicSeconds (3 to 600) and musicBrief: where the piece plays, the mood, the instruments, the tempo, whether it loops. Its "files" stays empty.',
+    '- Leave the fields of the other kinds empty.',
     '- "testCommand" is the one command that runs the whole test suite. If the project has no tests yet, include a task that sets the test runner up, and give the command that will then work.',
     '- Do not add tasks that only write tests: the factory writes the tests for each feature after the build.',
   ].join('\n')
@@ -582,6 +646,7 @@ if (MODE !== 'build') {
         '- Decide every point that a review marks as BLOCKING: accept it, or reject it with your reason.',
         '- Choose the strongest plan as the base and bring in the better parts of the others. Do not average them.',
         '',
+        GAME ? 'This is a game. The kinds of task and the rules for story, 3D, voice and music are in ' + q(prompts() + '/game-studio.md') + '. Read it. The plan says what story must exist; it does not contain the plot or any line of dialogue.\n' : '',
         'Write the final plan to ' + q(S.runDir + '/PLAN.md') + ', with the six headings from ' + q(prompts() + '/planning.md') + ' and a seventh, "Decisions on the reviews", that lists each blocking point and what you decided. Create no other file.',
         '',
         'Then return the same plan as structured data.',
@@ -638,13 +703,14 @@ if (MODE !== 'build') {
             '',
             'Check: Does it meet every requirement in the brief? Is there a mistake that would make the build fail or produce the wrong thing? Does every feature have acceptance criteria that a test can check? Could two tasks without a dependency between them edit the same file? Is any task graded "simple" that a small local model could not do from its description alone?',
             '',
+            GAME ? 'This is a game. The rules for its story, 3D, voice and music tasks are in ' + q(prompts() + '/game-studio.md') + '. Block if a code task would contain text for the player, if a voice task does not depend on the story task that writes its script, or if the plan itself writes plot or dialogue.\n' : '',
             'The plan has no tasks that write tests, and that is correct: after the build, the factory writes the tests of every feature from its acceptance criteria. Do not block for missing test tasks.',
             '',
             'Block only for a problem that would make the result wrong. A difference of taste is not a reason to block. For each blocking problem, give the problem and the change that fixes it. Do not change any file.',
           ].join('\n'),
           { label: 'sign-off: Claude Opus', phase: 'Synthesize', model: 'opus', schema: SIGNOFF },
         ),
-      () => gemini('signoff', '', 'signoff-' + (round + 1), 'sign-off: Gemini Neon', 'Synthesize'),
+      () => gemini('signoff', gameFlag, 'signoff-' + (round + 1), 'sign-off: Gemini Neon', 'Synthesize'),
     ])
     const blocking = []
     if (opusVote && !opusVote.approve) for (const b of opusVote.blocking) blocking.push('Claude Opus: ' + b)
@@ -698,8 +764,19 @@ phase('Implement')
 const planPath = S.runDir + '/PLAN.md'
 const assets = []
 
-const record = (task, seat, ok, extra) =>
-  attribution.push(Object.assign({ taskId: task.id, title: task.title, complexity: task.kind === '3d' ? '3d' : task.complexity, seat, ok }, extra || {}))
+const record = (task, seat, ok, extra) => {
+  const at = attribution.findIndex(a => a.taskId === task.id)
+  if (at !== -1) attribution.splice(at, 1)
+  attribution.push(Object.assign({ taskId: task.id, title: task.title, kind: task.kind, complexity: task.kind === 'code' ? task.complexity : task.kind, seat, ok }, extra || {}))
+}
+
+// Text for the player belongs to the story seat. Everyone else is told to leave it alone.
+const storyTasks = plan.tasks.filter(t => t.kind === 'story')
+const textFiles = [...new Set(storyTasks.flatMap(t => t.textFiles || []))]
+const handsOffText = () =>
+  textFiles.length
+    ? '- The text for the player is in these files, which the story writers own: ' + textFiles.join(', ') + '. Read them, and refer to the text by its key. Do not edit them and do not put a sentence for the player in code. If a text is missing or wrong, say so in your notes.'
+    : ''
 
 async function implementClaude(task, seat, extra) {
   const r = await agent(
@@ -712,6 +789,7 @@ async function implementClaude(task, seat, extra) {
       '',
       extra || '',
       developerRules(),
+      handsOffText(),
     ].join('\n'),
     { label: task.id + ' ' + SEAT_NAME[seat].replace('Claude ', '') + ': ' + task.title, phase: 'Implement', model: seat, schema: IMPL },
   )
@@ -838,6 +916,7 @@ async function model3d(task) {
   assets.push({
     taskId: task.id,
     name: task.assetName,
+    route: 'procedural',
     ok,
     outputDir: task.assetOutputDir,
     files: final ? final.files : [],
@@ -850,6 +929,297 @@ async function model3d(task) {
   })
 }
 
+// ---------------------------------------------------------------------------
+// The game studio: story, game text, voices, music, generated 3D
+
+const gates = []
+const voices = []
+const music = []
+const guide = () => q(prompts() + '/game-writing.md')
+
+// One ElevenLabs account: its calls go one at a time.
+let elevenQueue = Promise.resolve()
+function elevenLane(fn) {
+  const p = elevenQueue.then(fn, fn)
+  elevenQueue = p.then(() => {}, () => {})
+  return p
+}
+
+/**
+ * The story seat. Claude Fable writes, Gemini Neon reviews, Fable revises. If
+ * Fable does not deliver, Gemini Neon writes. No other model ever takes it: if
+ * both fail, the task fails.
+ */
+async function writeStory(task) {
+  const texts = task.textFiles || []
+  const first = await agent(
+    [
+      teamLine(),
+      '',
+      'You are Claude Fable, the writer of this game. Write the files of one story task. The story and every word the player reads or hears are the work of the story writers: no other model in the team writes them.',
+      '',
+      taskBlock(task),
+      '',
+      texts.length ? 'Of these files, the player reads or hears the text in:\n' + bullets(texts) : 'None of these files is shown to the player: they are for the team.',
+      '',
+      'Before you write:',
+      '- Read the writing guide ' + guide() + '. A program checks every text file against it and rejects a file with a single fault. The guide also says what a reviewer will check.',
+      '- If one of your files is a voice script, read ' + q(prompts() + '/voice-script.md') + ' for its form.',
+      '- Read the parts of the plan in ' + q(planPath) + ' about the story and about what the other tasks need from it. Code will refer to your text by key, so use the keys and the structure the plan gives.',
+      '- Read the story files that already exist in the project, and stay consistent with them.',
+      '',
+      'Rules:',
+      '- Create and edit only the files of this task. A JSON file must be valid JSON.',
+      '- Write the real text, complete. No placeholders and nothing left for later.',
+      '- Do not commit, and do not touch ' + q('.factory') + '.',
+      '',
+      'Return done = true only if every file is written and every criterion is met, the files you wrote, and in the notes anything another task must know.',
+    ].join('\n'),
+    { label: task.id + ' story, Fable: ' + task.title, phase: 'Studio', model: 'fable', schema: IMPL },
+  )
+
+  if (first && first.done) {
+    const review = await gemini('storyreview', '--task-id ' + task.id, 'storyreview-' + task.id, task.id + ' story review, Gemini Neon', 'Studio')
+    const reviewed = Boolean(review && review.ok)
+    const second = await agent(
+      [
+        teamLine(),
+        '',
+        'You are Claude Fable, the writer of this game. You wrote the files of this story task:',
+        '',
+        taskBlock(task),
+        '',
+        reviewed
+          ? 'Gemini Neon, the second writer, reviewed them. The review is in ' + q(review.path) + '. Read it. Act on every point that is right. Where you keep your version, know why.'
+          : 'No second writer was available to review them. So read them again as an editor who did not write them.',
+        '',
+        'Then go through every text file line by line against the writing guide ' + guide() + ', above all the part "What a reviewer checks". Rewrite each line that fails it. Restate the sentence: do not swap one mark for another or one stock word for its synonym.',
+        '',
+        'Edit only the files of this task, keep every key and structure, and keep JSON valid. Return done = true when the files are final, the files you changed, and what you changed in the notes.',
+      ].join('\n'),
+      { label: task.id + ' story revision, Fable', phase: 'Studio', model: 'fable', schema: IMPL },
+    )
+    if (!reviewed) escalations.push({ taskId: task.id, from: 'gemini', to: 'fable alone', reason: review ? review.detail || 'no review' : 'the Gemini seat is not available' })
+    record(task, 'fable', true, { reviewedBy: reviewed ? 'gemini' : null, revised: Boolean(second && second.done), files: first.filesChanged, notes: first.notes })
+    return
+  }
+
+  // Fable did not deliver. The only other writer is Gemini Neon.
+  const r = await gemini('story', '--task-id ' + task.id, 'story-' + task.id, task.id + ' story, Gemini Neon: ' + task.title, 'Studio')
+  if (r && r.ok) {
+    escalations.push({ taskId: task.id, from: 'fable', to: 'gemini', reason: 'Claude Fable did not deliver the story files' })
+    record(task, 'gemini', true, { intended: 'fable', files: r.filesWritten })
+    return
+  }
+  record(task, 'none', false, {
+    intended: 'fable',
+    notes: 'Neither Claude Fable nor Gemini Neon delivered the story' + (r && r.detail ? ' (' + r.detail + ')' : '') + '. No other model may write it, so the task is not done.',
+  })
+}
+
+/**
+ * Check game text with the program, and have the story seat correct it until
+ * it passes. Returns { clean, rounds, lint, why }.
+ */
+async function textGate(tasks, name) {
+  const ids = tasks.map(t => t.id).join(',')
+  const files = [...new Set(tasks.flatMap(t => t.textFiles || []))]
+  for (let round = 1; ; round++) {
+    const lint = await bridge('prose-lint.mjs', '--run ' + S.runDir + ' --tasks ' + ids, 'lint-' + name + '-' + round, 'game text check, ' + name + (round > 1 ? ' (after correction ' + (round - 1) + ')' : ''), 'Studio')
+    if (lint.ok) return { clean: true, rounds: round, lint }
+    if (!lint.report) return { clean: false, rounds: round, lint, why: lint.detail || lint.error || 'the check did not run' }
+    if (round > LIMITS.textRounds) return { clean: false, rounds: round, lint, why: (lint.findings || 0) + ' findings remain after ' + LIMITS.textRounds + ' corrections' }
+    log('Game text, ' + name + ': ' + (lint.findings || 0) + ' findings' + ((lint.missing || []).length ? ', ' + lint.missing.length + ' files missing' : '') + '. The story seat corrects them.')
+    const fixed = await agent(
+      [
+        teamLine(),
+        '',
+        'You are Claude Fable, the editor of the text of this game. A program checked the text files and found faults. Its report is in ' + q(lint.report) + '. Read it: it lists each fault, where it is, and what to do.',
+        '',
+        'The text files:',
+        bullets(files),
+        '',
+        'How to correct:',
+        '- Correct every fault under "Must be corrected". For each point under "Look at these", decide: correct it if it is a reflex and not a choice.',
+        '- Restate the sentence. Do not swap one mark for another or one stock word for its synonym: the fault is in the shape of the sentence. The writing guide is ' + guide() + '.',
+        '- Change nothing else. Keep every key, id and structure. Keep the meaning, and the voice of each character.',
+        '- If a word the report rejects names a real thing in the world of the game, such as a tapestry that hangs in a hall, you may allow it for this project. Add it to ' + q('software-factory.prose.json') + ' in the project folder, in the form the guide shows, with the reason. Never use that file to get weak prose past the check.',
+        '- If the report says a file is missing, do not invent it. Say so in your notes.',
+        '',
+        'Return done = true when you have corrected the files, the files you changed, and notes.',
+      ].join('\n'),
+      { label: 'game text correction ' + round + ', Fable: ' + name, phase: 'Studio', model: 'fable', schema: IMPL },
+    )
+    if (fixed && fixed.done) continue
+    // Fable did not do it. The only other hand allowed on game text is Gemini Neon.
+    const g = await gemini('textfix', '--tasks ' + ids + ' --report ' + lint.report, 'textfix-' + name + '-' + round, 'game text correction ' + round + ', Gemini Neon: ' + name, 'Studio')
+    if (!(g && g.ok)) return { clean: false, rounds: round, lint, why: 'neither Claude Fable nor Gemini Neon corrected the text' }
+  }
+}
+
+/** Voice lines from the ElevenLabs API. Fable casts; the bridge records. */
+async function recordVoices(task, again) {
+  const eleven = S.seats.elevenlabs
+  if (!eleven.ok) {
+    record(task, 'none', false, { intended: 'elevenlabs', notes: 'No voices were recorded: the ElevenLabs seat is not available. ' + eleven.detail })
+    return
+  }
+  const suffix = again ? '-' + again : ''
+  await elevenLane(async () => {
+    const list = await bridge('voice.mjs', 'voices --run ' + S.runDir + ' --task-id ' + task.id, 'voices-' + task.id + suffix, task.id + ' voices: who is available', 'Studio')
+    if (!list.ok) {
+      record(task, 'elevenlabs', false, { notes: 'The voices could not be listed: ' + (list.detail || list.error || 'no detail') })
+      return
+    }
+    const uncast = (list.characters || []).filter(c => !(list.alreadyCast || []).includes(c))
+    if (uncast.length) {
+      const cast = await agent(
+        [
+          teamLine(),
+          '',
+          'You are Claude Fable, the casting director of this game. Give every speaking character a voice.',
+          '',
+          'The voice script is ' + q(task.voiceScript) + '. Its "characters" part describes the voice of each character. Read it, and read some lines of each character.',
+          'The voices you can choose from are listed in ' + q(list.voicesFile) + ' (' + list.voices + ' voices, from ' + (list.voicesFrom || 'the account') + '): each has a voice_id, a name, labels and a description.',
+          '',
+          'Write ' + q(list.castFile) + ', a JSON object with one entry for each character:',
+          '',
+          '    { "Mara": { "voice_id": "<the voice_id from the list>", "name": "<the name of that voice>", "why": "<one sentence>" } }',
+          '',
+          'Rules:',
+          '- These characters still need a voice: ' + uncast.join(', ') + '. Keep the entries that are already in the file exactly as they are.',
+          '- Match age, sex, pitch, accent and manner to the description. Give two characters who talk to each other voices that are easy to tell apart. Use one voice for one character.',
+          '- Use only voice ids from the list. Copy them exactly.',
+          list.mayDesignVoices
+            ? '- If no voice in the list fits a character, you may ask for a new voice: give that character { "design": "<a description of the voice: age, sex, pitch, pace, accent, manner>" } and no voice_id. A designed voice costs credits and stays in the account, so do this only where it matters.'
+            : '- If no voice fits well, take the closest and say so in "why".',
+          '- Create no other file.',
+          '',
+          'Return done = true when every character has an entry, the file you wrote, and notes.',
+        ].join('\n'),
+        { label: task.id + ' casting, Fable', phase: 'Studio', model: 'fable', schema: IMPL },
+      )
+      if (!(cast && cast.done)) {
+        record(task, 'elevenlabs', false, { notes: 'The characters could not be cast, so nothing was recorded.' })
+        return
+      }
+    }
+    const r = await bridge('voice.mjs', 'speak --run ' + S.runDir + ' --task-id ' + task.id, 'speak-' + task.id + suffix, task.id + ' voices: record', 'Studio')
+    record(task, 'elevenlabs', Boolean(r.ok), { castBy: 'fable', lines: r.lines, recorded: r.recorded, fromEarlier: r.cached, charactersUsed: r.charactersUsed, notes: r.detail || r.error || '' })
+    const at = voices.findIndex(v => v.taskId === task.id)
+    if (at !== -1) voices.splice(at, 1)
+    voices.push({ taskId: task.id, ok: Boolean(r.ok), script: task.voiceScript, outputDir: r.outputDir || null, castFile: r.castFile || list.castFile, lines: r.lines || 0, recorded: r.recorded || 0, fromEarlier: r.cached || 0, charactersUsed: r.charactersUsed || 0, designed: r.designed || [], notes: r.detail || r.error || '' })
+  })
+}
+
+/** A piece of music. Fable composes a score and a description; the bridge writes the MIDI and, with ElevenLabs, the audio. */
+async function makeMusic(task) {
+  const base = task.musicOutputDir + '/' + task.musicName
+  const compose = extra =>
+    agent(
+      [
+        teamLine(),
+        '',
+        'You are Claude Fable, the composer of this game. Write one piece of music.',
+        '',
+        'The piece: ' + task.musicName + ' (' + task.title + '), ' + task.musicSeconds + ' seconds.',
+        'The brief: ' + task.musicBrief,
+        'Done means:',
+        bullets(task.acceptance),
+        '',
+        'Read the parts of the plan in ' + q(planPath) + ' about the story and the mood of the game, and the story files if they exist.',
+        '',
+        'Write two files.',
+        '',
+        '1. ' + q(base + '.score.json') + ': the main theme of the piece as notes, in this form:',
+        '',
+        '    { "tempo": 96, "timeSignature": [4, 4], "tracks": [',
+        '      { "name": "Lead", "program": 73, "notes": [{ "pitch": "E4", "start": 0, "duration": 1.5, "velocity": 90 }] },',
+        '      { "name": "Drums", "drums": true, "notes": [{ "pitch": 36, "start": 0, "duration": 0.25 }] }',
+        '    ] }',
+        '',
+        '   "start" and "duration" are in beats. "pitch" is a note name such as C4, F#3 or Bb2, or a MIDI number. "program" is the General MIDI instrument, 0 to 127. A drum track has "drums": true and uses the General MIDI drum notes. Write 8 to 32 bars for two to five tracks: a melody, a bass, harmony, and drums if the piece has them. Write real music with a shape: a phrase, an answer, a turn. It becomes a MIDI file that a musician can open in Ableton Live or any other music program.',
+        '',
+        '2. ' + q(base + '.prompt.txt') + ': a description of the finished piece for a music generator, in plain text, under 1,500 characters. Give the genre, the mood, the instruments, the tempo in BPM, the key, how the piece develops over its ' + task.musicSeconds + ' seconds, and whether it must loop without a seam. It is instrumental. Do not name any artist, band, song or game.',
+        '',
+        extra || '',
+        'Create only these two files. Return done = true when both are written, the files, and notes.',
+      ].join('\n'),
+      { label: task.id + ' music, Fable: ' + task.musicName, phase: 'Studio', model: 'fable', schema: IMPL },
+    )
+  let composed = await compose()
+  if (!(composed && composed.done)) {
+    record(task, 'fable', false, { notes: 'The piece was not composed.' })
+    music.push({ taskId: task.id, name: task.musicName, ok: false, notes: 'The piece was not composed.' })
+    return
+  }
+  let midi = await bridge('music.mjs', 'midi --run ' + S.runDir + ' --task-id ' + task.id, 'midi-' + task.id, task.id + ' music: write the MIDI file', 'Studio')
+  if (!midi.ok) {
+    composed = await compose('You wrote this score before, and it could not be turned into a MIDI file: ' + (midi.error || midi.detail || 'unknown fault') + ' Correct the score.\n')
+    midi = await bridge('music.mjs', 'midi --run ' + S.runDir + ' --task-id ' + task.id, 'midi-' + task.id + '-2', task.id + ' music: write the MIDI file again', 'Studio')
+  }
+  let audio = null
+  if (S.seats.elevenlabs.ok) {
+    audio = await elevenLane(() => bridge('music.mjs', 'generate --run ' + S.runDir + ' --task-id ' + task.id, 'music-' + task.id, task.id + ' music: produce the audio', 'Studio'))
+  }
+  const produced = Boolean(audio && audio.ok)
+  const why = produced ? '' : audio ? audio.detail || audio.error || 'no detail' : 'the ElevenLabs seat is not available: ' + S.seats.elevenlabs.detail
+  record(task, produced ? 'fable + elevenlabs' : 'fable', Boolean(midi.ok) && produced, {
+    files: [base + '.score.json', base + '.prompt.txt'].concat(midi.ok ? [midi.file] : [], produced ? [audio.file] : []),
+    notes: produced ? '' : 'Composed, but no audio was produced: ' + why,
+  })
+  music.push({ taskId: task.id, name: task.musicName, ok: Boolean(midi.ok) && produced, score: base + '.score.json', midi: midi.ok ? midi.file : null, audio: produced ? audio.file : null, seconds: task.musicSeconds, notes: produced ? '' : 'No audio: ' + why })
+}
+
+/**
+ * A 3D asset from the local image and 3D generators, by the text-to-3d-asset
+ * skill. The generators need the graphics card to themselves, so this waits in
+ * the same queue as the local Qwen model. If it cannot be done here, the asset
+ * is made by the procedural route.
+ */
+async function generate3d(task) {
+  const fallBack = reason => {
+    escalations.push({ taskId: task.id, from: 'generated 3D', to: 'procedural 3D', reason })
+    log(task.id + ': the generated route did not work (' + reason + '). Fable and Gemini Neon model it with Blender.')
+    return model3d(task)
+  }
+  if (!S.threeD.skillInstalled || !S.threeD.skillPath) return fallBack('the ' + (S.threeD.skillName || 'text-to-3d-asset') + ' skill is not installed')
+  const skill = String(S.threeD.skillPath).replace(/\\/g, '/')
+  const r = await qwenLane(async () => {
+    await relay('node "' + S.home + '/bridges/qwen.mjs" unload', task.id + ' free the graphics card', 'Implement')
+    return agent(
+      [
+        teamLine(),
+        '',
+        'You are Claude Fable. Make one 3D asset with the local generators of this machine: a text prompt becomes an image, and the image becomes a textured 3D mesh.',
+        '',
+        'The asset:',
+        '- Name: ' + task.assetName,
+        '- Task: ' + task.title,
+        '- Brief: ' + task.assetBrief,
+        '- Done means:',
+        bullets(task.acceptance),
+        '',
+        'The procedure is the skill in ' + q(skill + '/SKILL.md') + '. Read it and the scripts in ' + q(skill + '/scripts') + ', and follow it.',
+        '',
+        'Rules:',
+        '- Write the image prompt from the brief: one object, centred, on a plain white background, in even studio light, seen whole.',
+        '- The skill names folders and programs on the machine it was written for. Check that each one exists before you use it. If one is missing, stop and return ok = false with its path. Do not look for a replacement and do not install anything.',
+        '- Obey the rule of the skill that only one generator is loaded at a time. Stop every server that you started before you return, also when you fail.',
+        '- Look at the image before you make the mesh, and at the mesh before you accept it. Make the image again if it does not match the brief. Stop after three attempts.',
+        '- Do the Unreal Engine stage only if this project is an Unreal project and the brief asks for it.',
+        '- Put the textured model at ' + q(task.assetOutputDir + '/' + task.assetName + '.glb') + ' and keep the source image next to it as ' + q(task.assetName + '.source.png') + '.' + (S.threeD.blender ? ' Render a preview of the model to ' + q(task.assetOutputDir + '/preview.png') + ' with Blender ("' + S.threeD.blender + '").' : ''),
+        '',
+        'Return ok = true only if the model file exists and matches the brief, the files you wrote in the project, the path of the preview, and in the notes what you made and what is still weak.',
+      ].join('\n'),
+      { label: task.id + ' 3D generated, Fable: ' + task.assetName, phase: 'Implement', model: 'fable', schema: GENERATED },
+    )
+  })
+  if (!(r && r.ok)) return fallBack(r ? r.notes || 'the generators did not deliver' : 'the agent did not finish')
+  record(task, 'fable + local generators', true, { files: r.files, notes: r.notes })
+  assets.push({ taskId: task.id, name: task.assetName, route: 'generated', ok: true, outputDir: task.assetOutputDir, files: r.files, preview: r.preview || null, modelledBy: ['local generators'], brief: task.assetBrief, notes: r.notes })
+}
+
 const waves = schedule(plan.tasks)
 log(plan.tasks.length + ' tasks in ' + waves.length + ' waves. ' + plan.tasks.map(t => t.id + '→' + laneOf(t)).join(', '))
 
@@ -859,13 +1229,23 @@ for (let w = 0; w < waves.length; w++) {
   await parallel(
     wave.map(task => async () => {
       const lane = laneOf(task)
-      if (lane === '3d') return model3d(task)
+      if (lane === '3d') return task.assetRoute === 'generated' ? generate3d(task) : model3d(task)
+      if (lane === 'story') return writeStory(task)
+      if (lane === 'voice') return recordVoices(task)
+      if (lane === 'music') return makeMusic(task)
       if (task.complexity === 'simple') return implementQwen(task)
       const r = await implementClaude(task, lane)
       record(task, lane, r.done, { files: r.filesChanged, notes: r.notes })
     }),
   )
-  const built = wave.filter(t => t.kind !== '3d')
+  // Text that was written in this wave is checked before anything records or ships it.
+  const written = wave.filter(t => t.kind === 'story' && (t.textFiles || []).length && attribution.some(a => a.taskId === t.id && a.ok))
+  if (written.length) {
+    const gate = await textGate(written, 'wave' + (w + 1))
+    gates.push({ wave: w + 1, tasks: written.map(t => t.id), clean: gate.clean, rounds: gate.rounds, report: gate.lint.report || null })
+    if (!gate.clean) note('The game text of wave ' + (w + 1) + ' did NOT pass the check: ' + (gate.why || (gate.lint.findings || 0) + ' findings remain') + '. Report: ' + (gate.lint.report || 'none') + '.')
+  }
+  const built = wave.filter(t => t.kind === 'code')
   if (!built.length) continue
   // The tasks of a wave were written side by side. Make them fit before the next wave builds on them.
   const gate = await agent(
@@ -877,6 +1257,7 @@ for (let w = 0; w < waves.length; w++) {
       '',
       'Check that the project still holds together. Run what the project has: the build, the type check, the linter' + (plan.testCommand ? ', and the tests (' + q(plan.testCommand) + ') if they exist yet' : '') + '.',
       'Correct only what broke where these tasks meet: imports, names, signatures, shared configuration. Do not add features, do not write new tests and do not redo a task. The plan is in ' + q(planPath) + '.',
+      handsOffText(),
       '',
       'Return ok = true if the project holds together now, what you ran, what you corrected, and a short summary. Name any task that looks unfinished.',
     ].join('\n'),
@@ -894,8 +1275,8 @@ const featureResults = (
     plan.features,
     feature => {
       const tasks = plan.tasks.filter(t => t.featureId === feature.id)
-      const only3d = tasks.every(t => t.kind === '3d')
-      if (only3d) return { draft: null, why: 'a 3D feature' }
+      // A feature without code (assets, story, audio) gets checks of its files, written by Sonnet alone.
+      if (tasks.every(t => t.kind !== 'code')) return { draft: null, why: 'a feature without code' }
       return qwen('tests', '--feature-id ' + feature.id, 'tests-' + feature.id, feature.id + ' tests, Qwen draft', 'Test').then(r => ({
         draft: r.ok ? r : null,
         why: r.ok ? '' : r.detail || 'no detail',
@@ -903,7 +1284,12 @@ const featureResults = (
     },
     (first, feature) => {
       const tasks = plan.tasks.filter(t => t.featureId === feature.id)
-      const only3d = tasks.every(t => t.kind === '3d')
+      const noCode = tasks.every(t => t.kind !== 'code')
+      const produces = t =>
+        t.kind === '3d' ? t.assetOutputDir + '/' + t.assetName + '.glb'
+          : t.kind === 'voice' ? 'the audio of every line in ' + t.voiceScript
+            : t.kind === 'music' ? t.musicOutputDir + '/' + t.musicName + ' (.mid and audio)'
+              : (t.files || []).join(', ')
       const draftLine = first.draft
         ? 'A small local model (Qwen) wrote a first draft of the tests. Files it wrote:\n' + bullets(first.draft.filesTouched) + '\nTreat the draft as a start: it has not been run, and it may test the wrong thing.'
         : 'There is no draft from Qwen for this feature (' + first.why + '). Write the tests from the start.'
@@ -919,10 +1305,10 @@ const featureResults = (
           bullets(feature.acceptance),
           '',
           'It was built by these tasks:',
-          tasks.map(t => '- ' + t.id + ': ' + t.title + ' (' + (t.kind === '3d' ? t.assetOutputDir + '/' + t.assetName + '.glb' : (t.files || []).join(', ')) + ')').join('\n'),
+          tasks.map(t => '- ' + t.id + ' (' + t.kind + '): ' + t.title + ' (' + produces(t) + ')').join('\n'),
           '',
-          only3d
-            ? 'This feature is a 3D asset. If the project has a test runner, add a test that the asset file exists, is a valid binary glTF (it starts with the bytes "glTF", version 2) and is not trivially small. If the project has no test runner, return no test files and say so.'
+          noCode
+            ? 'This feature has no code: it consists of files that other tasks made. If the project has a test runner, add tests that those files exist and are sound. A 3D model is a valid binary glTF (it starts with the bytes "glTF", version 2) and is not trivially small. A text file parses, and holds every key and line the plan promises. Every line of a voice script has its audio file, and the file is not empty. A music file exists and is not empty. Do not test the wording of any text. If a file is missing, report it in implBugs and do not create it. If the project has no test runner, return no test files and say so.'
             : draftLine,
           '',
           'What to do:',
@@ -934,6 +1320,7 @@ const featureResults = (
           '- Create and edit test files, fixtures and test configuration only. Follow the test conventions of the project. Other developers are writing the tests of other features at the same time: keep to the files of this feature.',
           '- If a test fails because the code is wrong, keep the test as it is and do not change the code. Report it in implBugs with the name of the test and what you saw. The next stage repairs the code.',
           '- No test may depend on the network, the clock or the order of the tests.',
+          handsOffText(),
           '',
           'Return the test files, passing = true only if every test of this feature passed in your last run, the suspected bugs in the code, and notes.',
         ].join('\n'),
@@ -979,6 +1366,7 @@ for (let round = 1; round <= LIMITS.regressionRounds; round++) {
       '- Repair the code, not the tests. You may change a test only where it contradicts the acceptance criteria in the plan; name each such test and give the reason.',
       '- Never delete, skip or weaken a test to make the suite pass.',
       '- Find the cause of each failure before you change anything. A repair must not break another feature: run the whole suite again after your changes.',
+      handsOffText(),
       '',
       'Return green = true only if you ran the whole suite and saw every test pass in your last run. Return the command you ran, the tests that still fail, what you repaired, and a short summary.',
     ].join('\n'),
@@ -989,6 +1377,34 @@ for (let round = 1; round <= LIMITS.regressionRounds; round++) {
   log('Round ' + round + ': ' + (regression.failing.length || 'some') + ' tests still fail.')
 }
 if (!regression.green) note('The test suite is NOT green after ' + regression.rounds + ' rounds: ' + regression.summary)
+
+// ---------------------------------------------------------------------------
+// Game text: the last word
+//
+// Every text file is checked once more, after all the repairs. If this check
+// changes a voice script, its lines are recorded again; unchanged lines are
+// taken from the earlier recording and cost nothing.
+
+let gameText = null
+const checked = storyTasks.filter(t => (t.textFiles || []).length && attribution.some(a => a.taskId === t.id && a.ok))
+if (checked.length) {
+  phase('Studio')
+  const last = await textGate(checked, 'final')
+  gameText = {
+    clean: last.clean,
+    files: last.lint.files || [],
+    findings: last.lint.findings || 0,
+    report: last.lint.report || null,
+    allowedTerms: last.lint.allowed || [],
+    checks: gates,
+  }
+  if (!last.clean) note('The game text does NOT pass the final check: ' + (last.why || gameText.findings + ' findings') + '. Report: ' + (gameText.report || 'none') + '.')
+  if (last.clean && last.rounds > 1) {
+    const again = plan.tasks.filter(t => t.kind === 'voice' && attribution.some(a => a.taskId === t.id && a.ok))
+    if (again.length) log('The final check changed game text. Recording the changed voice lines again.')
+    for (const t of again) await recordVoices(t, 'final')
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Result
@@ -1002,11 +1418,28 @@ if (assets.length) {
       (S.threeD.skillName || 'text-to-3d-asset') + '" skill' + (S.threeD.skillInstalled ? '.' : ', which is NOT installed yet (run `node install.mjs --with-3d-skill` from the software-factory repository).'),
   )
 }
+if (gameText && !gameText.clean) {
+  followUp.push('The text of the game did not pass the writing check. Show the user the report ' + (gameText.report || '') + ' and do not describe the game text as finished.')
+}
+if (gameText && gameText.allowedTerms.length) {
+  followUp.push('These terms were allowed past the writing rules for this project, in software-factory.prose.json: ' + gameText.allowedTerms.join(', ') + '. Tell the user, so that they can object.')
+}
+if (voices.some(v => v.designed && v.designed.length)) {
+  followUp.push('New voices were created in the ElevenLabs account for: ' + voices.flatMap(v => v.designed).join(', ') + '. Tell the user: the voices stay in the account.')
+}
+if (music.length) {
+  const silent = music.filter(m => !m.audio)
+  followUp.push(
+    'This run composed ' + music.length + ' piece(s) of music. Each has a score and a MIDI file' + (silent.length ? '; ' + silent.length + ' have no audio (' + silent.map(m => m.name).join(', ') + ')' : ', and audio from ElevenLabs Music') + '. ' +
+      'If the user wants to produce a piece in Ableton Live, or is not satisfied with the audio, use the skill "software-factory-ableton". Play nothing to the user without asking: tell them where the files are.',
+  )
+}
+if (voices.length) followUp.push('Voice lines were recorded with ElevenLabs. Tell the user how many characters of their quota the run used: ' + voices.reduce((n, v) => n + v.charactersUsed, 0) + '.')
 if (dissent.length) followUp.push('The plan went ahead with objections that were not resolved. Tell the user what they are.')
 if (failedTasks.length) followUp.push('These tasks did not finish: ' + failedTasks.map(a => a.taskId).join(', ') + '. Tell the user, and do not describe the work as complete.')
 
 return {
-  ok: regression.green && !failedTasks.length,
+  ok: regression.green && !failedTasks.length && (!gameText || gameText.clean),
   mode: MODE,
   runDir: S.runDir,
   planPath,
@@ -1017,6 +1450,9 @@ return {
   tests: featureResults,
   regression,
   assets,
+  gameText,
+  voices,
+  music,
   dissent,
   notes,
   followUp,

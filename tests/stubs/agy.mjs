@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for the Antigravity CLI. It answers the same flags the Gemini
 // bridge uses and never calls a model. AGY_STUB_MODE selects a failure:
-//   ok (default) | hang | empty | denied | error | block | block-once | bad-script | meddle
+//   ok (default) | hang | empty | denied | error | block | block-once | bad-script | meddle | story-dirty | story-wrong-path
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -33,7 +33,13 @@ if (/Reply with exactly: OK/.test(message)) {
 } else {
   const ref = /Read the file (\S+) and follow/.exec(message)
   const prompt = ref ? fs.readFileSync(ref[1], 'utf8') : message
-  const kind = /VERDICT: APPROVE/.test(prompt)
+  const kind = /Write the files of one story task/.test(prompt)
+    ? 'story'
+    : /Claude Fable wrote the files of a story task/.test(prompt)
+      ? 'storyreview'
+      : /A program checked the text files below/.test(prompt)
+        ? 'textfix'
+        : /VERDICT: APPROVE/.test(prompt)
     ? 'signoff'
     : /did not work\. Correct it/.test(prompt)
       ? 'model3d-repair'
@@ -63,7 +69,24 @@ if (/Reply with exactly: OK/.test(message)) {
     process.exit(0)
   } else {
     let response
-    if (kind === 'signoff') {
+    const bulletsUnder = heading => {
+      const m = new RegExp('^## ' + heading + '\\n\\n([\\s\\S]*?)\\n\\n', 'm').exec(prompt)
+      return m ? [...m[1].matchAll(/^- (\S+)$/gm)].map(x => x[1]) : []
+    }
+    const block = (file, content) => `=== FILE: ${file} ===\n${content}\n=== END FILE ===\n`
+    if (kind === 'story') {
+      const line = mode === 'story-dirty' ? 'You are late \u2014 the ferry left at six.' : 'You are late. The ferry left at six.'
+      response = 'Here are the files.\n' + bulletsUnder('Files to write').map(f => {
+        const target = mode === 'story-wrong-path' ? '../outside/' + f : f
+        if (f.endsWith('.md')) return block(target, '# Outline\n\nMara waits at the ferry.')
+        if (f.includes('voice')) return block(target, JSON.stringify({ outputDir: 'assets/audio/voice', characters: { Mara: { description: 'Low, dry voice.' } }, lines: [{ id: 'mara_01', character: 'Mara', text: line }] }, null, 2))
+        return block(target, JSON.stringify({ intro: line }, null, 2))
+      }).join('')
+    } else if (kind === 'storyreview') {
+      response = '## Lines to rewrite\n\n- data/dialogue.json, intro: "You are late." is flat. Try: "Six o\'clock, Mara. The ferry does not wait."\n\n## Keep\n\nThe ferry timetable as the spine of the scene.\n'
+    } else if (kind === 'textfix') {
+      response = bulletsUnder('The files').filter(f => fs.existsSync(f)).map(f => block(f, fs.readFileSync(f, 'utf8').replace(/ \u2014 /g, '. ').replace(/In summary, /g, '').trimEnd())).join('')
+    } else if (kind === 'signoff') {
       let block = mode === 'block'
       if (mode === 'block-once') {
         const marker = path.join('.factory', 'agy-stub-blocked')

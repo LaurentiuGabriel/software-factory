@@ -140,7 +140,7 @@ function buildPrompt(c, plan) {
   const id = safeId(c.flags['task-id'], '--task-id')
   const task = (plan.tasks || []).find(t => t.id === id)
   if (!task) throw new BridgeError(`plan.json has no task ${id}`)
-  if (task.kind === '3d') throw new BridgeError(`task ${id} is a 3D task; the Qwen seat does not take those`)
+  if (task.kind !== 'code') throw new BridgeError(`task ${id} is a ${task.kind} task; the Qwen seat takes code tasks only`)
   const vars = taskVars(c, plan, task)
   if (c.task === 'fix') {
     const feedback = path.join(c.runDir, 'feedback', `${id}.md`)

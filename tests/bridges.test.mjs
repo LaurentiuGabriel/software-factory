@@ -71,10 +71,10 @@ test('a template with a missing value fails; values are not expanded twice', () 
 test('every template renders completely with the values its bridge supplies', () => {
   const dir = new URL('../bridges/prompts/', import.meta.url)
   const all = Object.fromEntries(
-    ['brief', 'digests', 'instructions', 'plans', 'plan', 'name', 'title', 'contract', 'script', 'error', 'id', 'description', 'files', 'acceptance', 'feedback', 'testCommand'].map(k => [k, `<${k}>`]),
+    ['brief', 'digests', 'instructions', 'plans', 'plan', 'name', 'title', 'contract', 'script', 'error', 'id', 'description', 'files', 'acceptance', 'feedback', 'testCommand', 'textFiles', 'voiceScript', 'guide', 'report'].map(k => [k, `<${k}>`]),
   )
   const templates = fs.readdirSync(dir).filter(f => /^(gemini|qwen)-/.test(f))
-  assert.equal(templates.length, 9)
+  assert.equal(templates.length, 12)
   for (const f of templates) assert.ok(!/\{\{\w+\}\}/.test(renderTemplate(f.replace(/\.md$/, ''), all)), f)
 })
 
@@ -311,7 +311,7 @@ test('qwen fix needs the reviewer file; tests are written per feature', async t 
   assert.match(prompt, /- src\/core\.js\n- src\/api\.js/, 'the files of every task of the feature are listed')
 
   r = await runBridgeCli(w, 'qwen.mjs', ['implement', '--run', RUN, '--task-id', 'T4'])
-  assert.match(r.json.error, /3D task/)
+  assert.match(r.json.error, /takes code tasks only/)
 })
 
 test('qwen unload frees both names of the model, and survives a stopped Ollama', async t => {

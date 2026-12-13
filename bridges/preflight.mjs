@@ -14,6 +14,7 @@ import {
   HOME, loadConfig, parseArgs, resolveCommand, runProcess, tail, ensureOllama, ollamaTags, hasTag, findBlender,
   userHome, ensureFactoryDir, runBridge, finish,
 } from './lib.mjs'
+import { findKey, account } from './eleven.mjs'
 
 function stamp(d = new Date()) {
   const p = n => String(n).padStart(2, '0')
@@ -103,6 +104,32 @@ async function checkQwen(cfg) {
   return seat
 }
 
+/** The ElevenLabs seat of the game studio: voices and music. Both checks are free. */
+async function checkEleven(cfg, cwd, live) {
+  const seat = { ok: false, via: 'ElevenLabs API', model: cfg.elevenlabs.ttsModel, detail: '' }
+  const found = findKey(cfg, cwd)
+  if (!found) {
+    seat.detail = 'No API key. Set ELEVENLABS_API_KEY, or name a key file as elevenlabs.keyFile in factory.config.json. Needed only for the voices and the music of a game.'
+    return seat
+  }
+  if (!live) {
+    seat.ok = true
+    seat.detail = `key found in ${found.source} (not checked with the server)`
+    return seat
+  }
+  const a = await account(cfg, found.key)
+  if (!a.ok) {
+    seat.detail = a.error
+    return seat
+  }
+  seat.ok = true
+  seat.charactersLeft = a.left
+  seat.detail = a.unknown
+    ? `key from ${found.source}; it is a restricted key that may not read the account, so the remaining quota is unknown`
+    : `key from ${found.source}; ${a.left} characters left on the ${a.tier} plan`
+  return seat
+}
+
 function check3d(cfg, cwd) {
   const name = cfg.threeD.skillName
   // In the project, in the user folder, or next to wherever the factory itself is installed.
@@ -145,7 +172,7 @@ await runBridge('preflight', async () => {
   const repos = nestedRepos(cwd)
   const workspace = repos.length >= 3 ? { projects: repos.length, examples: repos.slice(0, 3) } : null
 
-  const [gemini, qwen] = await Promise.all([checkGemini(cfg, cwd, !flags['no-live']), checkQwen(cfg)])
+  const [gemini, qwen, elevenlabs] = await Promise.all([checkGemini(cfg, cwd, !flags['no-live']), checkQwen(cfg), checkEleven(cfg, cwd, !flags['no-live'])])
 
   let runDir = null
   let runId = null
@@ -170,7 +197,7 @@ await runBridge('preflight', async () => {
     runDir: runDir ? `.factory/runs/${runId}` : null,
     git: isGitRepo(cwd),
     workspace,
-    seats: { gemini, qwen },
+    seats: { gemini, qwen, elevenlabs },
     threeD: check3d(cfg, cwd),
     bigFiles: cfg.bigFiles,
   })

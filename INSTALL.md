@@ -15,6 +15,8 @@ If you have this folder as a backup copy (for example on a flash drive), you can
 | Ollama, with the model `qwen3.8:27b` | Serves Qwen | For Qwen |
 | Blender 4 | Builds and renders 3D assets | For 3D tasks |
 | Git | Fetches the optional `text-to-3d-asset` skill | For that skill only |
+| An ElevenLabs API key | Records the voices and produces the music of a game | For games |
+| Ableton Live with the Ableton MCP server | Lets you produce composed music yourself | Optional, for games |
 
 Only the first two are required. Without a program marked "For ...", that seat stays empty and the factory says so in its report. See [README](README.md#when-a-seat-is-missing) for what happens then.
 
@@ -87,7 +89,7 @@ node install.mjs --user --with-3d-skill
 | `--with-3d-skill` | Also fetches the `text-to-3d-asset` skill from GitHub. Leave it out if you do not make 3D assets. |
 | `--force` | Replaces your `factory.config.json` with the default. Without it, your settings are kept. |
 
-The installer copies three things: the workflow, the bridges with their settings, and the skill for 3D feedback. To update later, run the same command again.
+The installer copies three things: the workflow, the bridges with their settings, and the two follow-up skills (3D feedback and Ableton). To update later, run the same command again.
 
 ## 5. Check the installation
 
@@ -152,6 +154,22 @@ After a run that made a 3D asset, Claude shows you the preview and asks whether 
 
 That skill needs its own local programs (Fooocus, Hunyuan3D-2) and holds paths from the machine it was written on. Read its `SKILL.md` and correct the paths before the first use.
 
+### Games
+
+When your request is a game, the factory opens its game studio: Fable and Gemini Neon write the story, the text is checked against the writing rules, ElevenLabs records the voices, and Fable composes the music. The [README](README.md#game-studio) describes each part.
+
+For the voices and the music, give the factory an ElevenLabs API key. Do one of these:
+
+- Set the environment variable `ELEVENLABS_API_KEY`.
+- Put the line `ELEVENLABS_API_KEY=...` in a file named `.env` in the project. Do not commit that file.
+- Put that line in any file, and name the file as `elevenlabs.keyFile` in the settings (step 7).
+
+The key needs the text-to-speech permission. With the "Voices: read" permission as well, the factory can choose voices from your account. Without it, list the voices to use as `elevenlabs.voiceLibrary` in the settings. For music, the key needs the music permission.
+
+Recording costs credits. The factory stops at 15,000 characters of text and 600 seconds of music for each run. Change these limits in the settings.
+
+To produce the music yourself in Ableton Live, say so after the run. That needs Ableton Live and the Ableton MCP server connected to Claude Code.
+
 ## 7. Settings
 
 The settings are in one file:
@@ -186,6 +204,10 @@ opencode stays on the machine where you run Claude Code. This setup has not been
 | "Ollama is not reachable at ..." | Ollama is not running, or the address is wrong | Start Ollama. For another machine, check step 7. |
 | "the model finished without changing any file" | The local model was too weak for the task | Nothing: Sonnet takes the task. Use a larger model if it happens often. |
 | git says "dubious ownership" in a copy on a flash drive | The drive's file system does not record who owns files | Copy the folder to the computer and use git there. The installer itself does not need git. |
+| "No voices were recorded: the ElevenLabs seat is not available" | No API key was found | Give the factory a key (see Games in step 6). |
+| "This API key may not list voices" | The key is restricted | Add the "Voices: read" permission to the key, or fill `elevenlabs.voiceLibrary`. |
+| "has not passed the game-text check in its present form" | A voice script has a fault, or changed after it was checked | Read the report in `.factory/runs/<date-time>/lint/`. Correct the text, or run the factory again. |
+| "The game text does NOT pass the final check" | Three corrections were not enough | Read the report. Correct the lines, or allow a term in `software-factory.prose.json` if the rule is wrong for your game. |
 | "Blender was not found" | Blender is not installed, or is in an unusual folder | Install it, or set `threeD.blender` to the full path of `blender.exe`. |
 
 Every call to Gemini Neon or Qwen leaves a record in `.factory/runs/<date-time>/receipts/`, and its prompt in `prompts/`. Qwen's full transcript is next to its prompt, as `*.log.jsonl`.
@@ -207,6 +229,7 @@ Delete these from `~/.claude` (or from `<project>/.claude`):
 - `workflows/software-factory.js`
 - `software-factory/`
 - `skills/software-factory-3d-feedback/`
+- `skills/software-factory-ableton/`
 - `skills/text-to-3d-asset/`, if you installed it
 
 To remove the extra Qwen model name: `ollama rm qwen3.8-sf32k:27b`.
