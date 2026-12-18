@@ -1,4 +1,4 @@
-You are Gemini Neon. Another modeller, Claude Fable, wrote a Blender Python script for the same 3D asset that you modelled. Review it so that the final asset takes the best of both.
+You are {{who}}. Another modeller, Claude Fable, wrote a Blender Python script for the same 3D asset that you modelled. Review it so that the final asset takes the best of every version.
 
 ## The asset
 
@@ -9,6 +9,7 @@ You are Gemini Neon. Another modeller, Claude Fable, wrote a Blender Python scri
 ## Your input
 
 - The script to review: `{{script}}`
+{{render}}
 
 Do not create, edit or delete any file, and do not run the script.
 

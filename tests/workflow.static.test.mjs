@@ -99,7 +99,7 @@ test('the script and the bridges compute the same checksum', () => {
 test('every prompt file that the script or a bridge names exists', () => {
   const dir = path.join(REPO, 'bridges', 'prompts')
   const named = new Set([...source.matchAll(/prompts\(\) \+ '\/([a-z0-9-]+\.md)'/g)].map(m => m[1]))
-  for (const f of ['gemini.mjs', 'qwen.mjs']) {
+  for (const f of ['seat.mjs', 'gemini.mjs', 'codex.mjs', 'qwen.mjs']) {
     const s = fs.readFileSync(path.join(REPO, 'bridges', f), 'utf8')
     for (const m of s.matchAll(/renderTemplate\('([a-z0-9-]+)'/g)) named.add(m[1] + '.md')
     for (const m of s.matchAll(/shared\('([a-z0-9-]+)'\)/g)) named.add(m[1] + '.md')

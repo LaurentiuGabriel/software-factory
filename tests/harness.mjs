@@ -1,7 +1,7 @@
 // Test harness for the Software Factory.
 //
 // It runs the REAL workflow script and the REAL bridges. Only three things are
-// faked: the Claude agents (a function that answers by label), the two external
+// faked: the Claude agents (a function that answers by label), the three external
 // CLIs (the stubs in tests/stubs) and the Ollama server (a tiny HTTP server).
 // So a test here exercises the routing, the escalations, the blackboard and the
 // background jobs exactly as a live run would, without calling any model.
@@ -223,6 +223,12 @@ export async function makeWorld(options = {}) {
       timeoutMinutes: options.geminiMinutes || 1,
       graceSeconds: 2,
     },
+    codex: {
+      command: options.noCodex ? 'codex-is-not-installed-here' : [process.execPath, path.join(STUBS, 'codex.mjs')],
+      model: 'gpt-6.3-astra',
+      effort: 'high',
+      timeoutMinutes: options.codexMinutes || 1,
+    },
     qwen: {
       command: [process.execPath, path.join(STUBS, 'opencode.mjs')],
       provider: 'ollama',
@@ -256,6 +262,7 @@ export async function makeWorld(options = {}) {
       SOFTWARE_FACTORY_CONFIG: configFile,
       STUB_LOG: stubLog,
       AGY_STUB_MODE: options.agyMode || 'ok',
+      CODEX_STUB_MODE: options.codexMode || 'ok',
       OPENCODE_STUB_MODE: options.opencodeMode || 'ok',
     },
     calls: [],

@@ -19,6 +19,7 @@ export const IS_WINDOWS = process.platform === 'win32'
 
 const DEFAULT_CONFIG = {
   gemini: { command: 'agy', model: 'gemini-4-neon-high', timeoutMinutes: 20, graceSeconds: 60 },
+  codex: { command: 'codex', model: 'gpt-6.3-astra', effort: 'high', timeoutMinutes: 20 },
   qwen: {
     command: 'opencode',
     provider: 'ollama',

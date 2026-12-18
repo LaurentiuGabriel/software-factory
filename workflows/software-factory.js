@@ -1,15 +1,15 @@
 export const meta = {
   name: 'software-factory',
-  description: 'Plan with Opus, Fable and Gemini Neon; build with Opus, Sonnet or local Qwen by task complexity; for games, a studio writes the story, models 3D, records voices and makes music; every feature gets tests',
+  description: 'Plan with Opus, Fable, Gemini Neon and GPT Astra; build with Opus, Sonnet or local Qwen by task complexity; for games, a studio writes the story, models 3D, records voices and makes music; every feature gets tests',
   whenToUse: 'A feature, a project or a game that is worth a reviewed plan before it is built. Pass the request as text, or { request, mode } where mode is "full" (default), "plan", "build" or "preflight".',
   phases: [
-    { title: 'Preflight', detail: 'check the Gemini and Qwen seats, open the run folder', model: 'haiku' },
+    { title: 'Preflight', detail: 'check the Gemini, GPT Astra and Qwen seats, open the run folder', model: 'haiku' },
     { title: 'Brief', detail: 'record the request and the project facts, find the big files', model: 'haiku' },
     { title: 'Digest', detail: 'Haiku reads each big file and keeps the points that matter', model: 'haiku' },
-    { title: 'Plan', detail: 'Opus, Fable and Gemini Neon each write a plan' },
-    { title: 'Cross-review', detail: 'each planner reviews the other two plans' },
-    { title: 'Synthesize', detail: 'Fable merges the plans; Opus and Gemini Neon sign off', model: 'fable' },
-    { title: 'Implement', detail: 'complex tasks: Opus. medium: Sonnet. simple: Qwen. 3D: Fable and Gemini Neon' },
+    { title: 'Plan', detail: 'Opus, Fable, Gemini Neon and GPT Astra each write a plan' },
+    { title: 'Cross-review', detail: 'each planner reviews the plans of the others' },
+    { title: 'Synthesize', detail: 'Fable merges the plans; Opus, Gemini Neon and GPT Astra sign off', model: 'fable' },
+    { title: 'Implement', detail: 'complex tasks: Opus. medium: Sonnet. simple: Qwen. 3D: Fable, Gemini Neon and GPT Astra' },
     { title: 'Studio', detail: 'games: story by Fable and Gemini Neon, game-text check, ElevenLabs voices, music' },
     { title: 'Test', detail: 'Qwen drafts the tests of each feature, Sonnet completes and runs them' },
     { title: 'Regression', detail: 'run the whole suite and repair until it passes', model: 'sonnet' },
@@ -111,7 +111,7 @@ const GATE = obj({ ok: bool, ran: str, fixed: strs, summary: str }, ['ok', 'summ
 const ASSET = obj({ ok: bool, rendered: bool, script: str, preview: str, notes: str }, ['ok', 'rendered', 'notes'])
 const ASSET_FINAL = obj({
   ok: bool,
-  chosen: { type: 'string', enum: ['fable', 'gemini', 'merged'] },
+  chosen: { type: 'string', enum: ['fable', 'gemini', 'codex', 'merged'] },
   files: strs,
   preview: str,
   notes: str,
@@ -272,7 +272,7 @@ function qwenLane(fn) {
   return p
 }
 
-const strikes = { gemini: 0, qwen: 0 }
+const strikes = { gemini: 0, codex: 0, qwen: 0 }
 /** A seat that fails for its own reasons several times in a row is closed for the rest of the run. */
 function seatResult(seat, ok, detail) {
   if (ok) {
@@ -288,7 +288,7 @@ function seatResult(seat, ok, detail) {
 }
 
 // ---------------------------------------------------------------------------
-// Bridges: the only way to Gemini Neon and Qwen
+// Bridges: the only way to Gemini Neon, GPT Astra and Qwen
 
 /** A Haiku agent runs one command and returns the JSON line it printed. It does no work itself. */
 async function relay(command, label, phaseName) {
@@ -343,13 +343,20 @@ function qwen(task, argLine, jobName, label, phaseName) {
   })
 }
 
-async function gemini(task, argLine, jobName, label, phaseName) {
-  if (!S.seats.gemini.ok) return null
-  const r = await bridge('gemini.mjs', task + ' --run ' + S.runDir + (argLine ? ' ' + argLine : ''), 'gemini-' + jobName, label, phaseName)
-  seatResult('gemini', r.ok, r.detail)
-  if (!r.ok) note('Gemini Neon did not deliver "' + jobName + '": ' + (r.detail || 'no detail'))
+/**
+ * The outside planners: Gemini Neon through the Antigravity CLI and GPT Astra
+ * through the Codex CLI. Both plan, review, sign off and model in 3D. A seat
+ * that is not available returns null and is never replaced by another model.
+ */
+const OUTSIDE = ['gemini', 'codex']
+async function outside(seat, task, argLine, jobName, label, phaseName) {
+  if (!S.seats[seat].ok) return null
+  const r = await bridge(seat + '.mjs', task + ' --run ' + S.runDir + (argLine ? ' ' + argLine : ''), seat + '-' + jobName, label, phaseName)
+  seatResult(seat, r.ok, r.detail)
+  if (!r.ok) note(SEAT_NAME[seat] + ' did not deliver "' + jobName + '": ' + (r.detail || 'no detail'))
   return r
 }
+const gemini = (task, argLine, jobName, label, phaseName) => outside('gemini', task, argLine, jobName, label, phaseName)
 
 /** Write a JSON value to the blackboard and prove that the file matches it. */
 async function persistJson(name, value, phaseName) {
@@ -382,7 +389,8 @@ async function persistJson(name, value, phaseName) {
 // ---------------------------------------------------------------------------
 // Prompts for the Claude seats
 
-const SEAT_NAME = { opus: 'Claude Opus', fable: 'Claude Fable', gemini: 'Gemini Neon', sonnet: 'Claude Sonnet', qwen: 'Qwen', elevenlabs: 'ElevenLabs' }
+const SEAT_NAME = { opus: 'Claude Opus', fable: 'Claude Fable', gemini: 'Gemini Neon', codex: 'GPT Astra', sonnet: 'Claude Sonnet', qwen: 'Qwen', elevenlabs: 'ElevenLabs' }
+const namesOf = seats => seats.map(x => SEAT_NAME[x]).join(' and ')
 const prompts = () => S.home + '/bridges/prompts'
 const teamLine = () =>
   'You are part of the Software Factory: a team of models that plans, builds and tests one request together. ' +
@@ -458,11 +466,13 @@ phase('Preflight')
   S.runDir = reuse ? String(input.runDir).replace(/\\/g, '/').replace(/\/$/, '') : pre.runDir
   S.runId = reuse ? S.runDir.split('/').pop() : pre.runId
   if (!S.seats.elevenlabs) S.seats.elevenlabs = { ok: false, via: 'ElevenLabs API', model: '', detail: 'not checked' }
-  for (const seat of ['gemini', 'qwen', 'elevenlabs']) {
+  // Bridges from before the GPT Astra seat do not report it.
+  if (!S.seats.codex) S.seats.codex = { ok: false, via: 'Codex CLI', model: '', detail: 'not checked: the installed bridges are older than this workflow. Run the installer again.' }
+  for (const seat of ['gemini', 'codex', 'qwen', 'elevenlabs']) {
     const s = S.seats[seat]
     log(SEAT_NAME[seat] + ' (' + s.via + ', ' + s.model + '): ' + (s.ok ? 'ready' : 'NOT AVAILABLE. ' + s.detail))
   }
-  if (!S.seats.gemini.ok) notes.push('Gemini Neon was not available, so its seat stayed empty: ' + S.seats.gemini.detail)
+  for (const seat of OUTSIDE) if (!S.seats[seat].ok) notes.push(SEAT_NAME[seat] + ' was not available, so its seat stayed empty: ' + S.seats[seat].detail)
   if (!S.seats.qwen.ok) notes.push('Qwen was not available, so its work went to Sonnet: ' + S.seats.qwen.detail)
 }
 
@@ -480,7 +490,7 @@ if (MODE !== 'build') {
   phase('Brief')
   const brief = await agent(
     [
-      'You prepare the brief that three planners will work from. They read it before anything else, so it must be accurate. Do not plan the work and do not change any project file.',
+      'You prepare the brief that the planners will work from. They read it before anything else, so it must be accurate. Do not plan the work and do not change any project file.',
       '',
       'The request, in the words of the user:',
       '',
@@ -508,7 +518,7 @@ if (MODE !== 'build') {
   if (!brief) return { ok: false, error: 'The brief could not be written.', runDir: S.runDir }
   GAME = GAME || Boolean(brief.game)
   if (GAME) log('This is a game: the game studio is open (story, 3D, voices, music).')
-  // The planners of a game also read the studio guide. Gemini gets it through its bridge.
+  // The planners of a game also read the studio guide. The outside planners get it through their bridges.
   const studioLine = GAME ? ' This request is for a game: read ' + q(prompts() + '/game-studio.md') + ' as well. It says how the factory makes the story, the 3D assets, the voices and the music, and how to plan them.' : ''
   const gameFlag = GAME ? '--game' : ''
   if (brief.droppedBigFiles) note(brief.droppedBigFiles + ' more big files looked relevant but were not digested (limit ' + S.bigFiles.maxDigests + ').')
@@ -550,14 +560,14 @@ if (MODE !== 'build') {
     ? 'Digests of the big files. Plan from these; do not read the big files whole:\n' + digests.map(d => '- ' + q(d.path) + ': ' + q(d.digestPath)).join('\n')
     : 'No big files needed a digest.'
 
-  // --- Three planners, each alone -------------------------------------------
+  // --- Four planners, each alone --------------------------------------------
   phase('Plan')
   const claudePlanner = seat => () =>
     agent(
       [
         teamLine(),
         '',
-        'You are ' + SEAT_NAME[seat] + ', one of the three planners. Your instructions are in ' + q(prompts() + '/planning.md') + '. Read them first, then the brief.' + studioLine,
+        'You are ' + SEAT_NAME[seat] + ', one of the planners. Your instructions are in ' + q(prompts() + '/planning.md') + '. Read them first, then the brief.' + studioLine,
         '',
         digestList,
         '',
@@ -570,7 +580,7 @@ if (MODE !== 'build') {
   const drafted = await parallel([
     claudePlanner('opus'),
     claudePlanner('fable'),
-    () => gemini('plan', gameFlag, 'plan', 'plan: Gemini Neon', 'Plan').then(r => (r && r.ok ? { seat: 'gemini', path: r.path, summary: '' } : null)),
+    ...OUTSIDE.map(seat => () => outside(seat, 'plan', gameFlag, 'plan', 'plan: ' + SEAT_NAME[seat], 'Plan').then(r => (r && r.ok ? { seat, path: r.path, summary: '' } : null))),
   ])
   const plans = drafted.filter(Boolean)
   for (const seat of ['opus', 'fable']) if (!plans.some(p => p.seat === seat)) note(SEAT_NAME[seat] + ' did not deliver a plan.')
@@ -585,7 +595,7 @@ if (MODE !== 'build') {
       [
         teamLine(),
         '',
-        'You are ' + SEAT_NAME[seat] + ', one of the three planners. Review the plans of the other planners. Your instructions are in ' + q(prompts() + '/reviewing.md') + '. Read them first.' + studioLine,
+        'You are ' + SEAT_NAME[seat] + ', one of the planners. Review the plans of the other planners. Your instructions are in ' + q(prompts() + '/reviewing.md') + '. Read them first.' + studioLine,
         '',
         'The plans to review:',
         othersOf(seat).map(p => '- ' + SEAT_NAME[p.seat] + ': ' + q(p.path)).join('\n'),
@@ -600,14 +610,14 @@ if (MODE !== 'build') {
     ).then(d => (d ? { seat, path: S.runDir + '/reviews/' + seat + '.md' } : null))
   const reviewers = []
   for (const seat of ['opus', 'fable']) if (othersOf(seat).length) reviewers.push(claudeReviewer(seat))
-  if (othersOf('gemini').length) {
-    reviewers.push(() => gemini('review', gameFlag, 'review', 'review by Gemini Neon', 'Cross-review').then(r => (r && r.ok ? { seat: 'gemini', path: r.path } : null)))
+  for (const seat of OUTSIDE) {
+    if (othersOf(seat).length) reviewers.push(() => outside(seat, 'review', gameFlag, 'review', 'review by ' + SEAT_NAME[seat], 'Cross-review').then(r => (r && r.ok ? { seat, path: r.path } : null)))
   }
   const reviews = (await parallel(reviewers)).filter(Boolean)
   if (plans.length < 2) note('Only one plan was delivered, so there was little to cross-review.')
   log('Reviews written by: ' + (reviews.map(p => SEAT_NAME[p.seat]).join(', ') || 'nobody'))
 
-  // --- Fable merges; Opus and Gemini sign off --------------------------------
+  // --- Fable merges; Opus, Gemini Neon and GPT Astra sign off ----------------
   phase('Synthesize')
   const planRules = [
     'Rules for the structured plan that you return. A program reads it, so it must be exact:',
@@ -631,7 +641,7 @@ if (MODE !== 'build') {
       [
         teamLine(),
         '',
-        'You hold the pen for the final plan. Three planners wrote plans and reviewed each other. Merge their work into the one plan that the team will build from.',
+        'You hold the pen for the final plan. The planners wrote plans and reviewed each other. Merge their work into the one plan that the team will build from.',
         '',
         'The plans:',
         plans.map(p => '- ' + SEAT_NAME[p.seat] + ': ' + q(p.path)).join('\n'),
@@ -693,13 +703,13 @@ if (MODE !== 'build') {
     if (!(await persistJson('plan.json', plan, 'Synthesize'))) {
       return { ok: false, error: 'plan.json could not be saved faithfully to the run folder.', runDir: S.runDir, notes }
     }
-    const [opusVote, geminiVote] = await parallel([
+    const [opusVote, ...outsideVotes] = await parallel([
       () =>
         agent(
           [
             teamLine(),
             '',
-            'You are Claude Opus, one of the three planners. The plans and reviews have been merged into the final plan in ' + q(S.runDir + '/PLAN.md') + '. Decide whether the work can start from it.',
+            'You are Claude Opus, one of the planners. The plans and reviews have been merged into the final plan in ' + q(S.runDir + '/PLAN.md') + '. Decide whether the work can start from it.',
             '',
             'Check: Does it meet every requirement in the brief? Is there a mistake that would make the build fail or produce the wrong thing? Does every feature have acceptance criteria that a test can check? Could two tasks without a dependency between them edit the same file? Is any task graded "simple" that a small local model could not do from its description alone?',
             '',
@@ -710,11 +720,14 @@ if (MODE !== 'build') {
           ].join('\n'),
           { label: 'sign-off: Claude Opus', phase: 'Synthesize', model: 'opus', schema: SIGNOFF },
         ),
-      () => gemini('signoff', gameFlag, 'signoff-' + (round + 1), 'sign-off: Gemini Neon', 'Synthesize'),
+      ...OUTSIDE.map(seat => () => outside(seat, 'signoff', gameFlag, 'signoff-' + (round + 1), 'sign-off: ' + SEAT_NAME[seat], 'Synthesize')),
     ])
     const blocking = []
     if (opusVote && !opusVote.approve) for (const b of opusVote.blocking) blocking.push('Claude Opus: ' + b)
-    if (geminiVote && geminiVote.ok && geminiVote.verdict === 'BLOCK') for (const b of geminiVote.blocking || []) blocking.push('Gemini Neon: ' + b)
+    OUTSIDE.forEach((seat, i) => {
+      const vote = outsideVotes[i]
+      if (vote && vote.ok && vote.verdict === 'BLOCK') for (const b of vote.blocking || []) blocking.push(SEAT_NAME[seat] + ': ' + b)
+    })
     if (!opusVote) note('Claude Opus did not give a sign-off in round ' + (round + 1) + '.')
     if (!blocking.length) {
       log('The plan is signed off.')
@@ -854,13 +867,17 @@ async function model3d(task) {
     ? 'Blender is installed at "' + blender + '". Run your script with the command from the contract.'
     : 'Blender was not found on this machine, so the script cannot be run here. Write it with extra care and say in your notes that it has not been run.'
 
-  const [mine, theirs] = await parallel([
+  // Who else models this asset: the outside seats that work at this moment.
+  const others = OUTSIDE.filter(seat => S.seats[seat].ok)
+  const [mine, ...theirs] = await parallel([
     () =>
       agent(
         [
           teamLine(),
           '',
-          'You are Claude Fable, one of two 3D modellers. Gemini Neon models the same asset at the same time, alone. Afterwards the two versions are compared and the best of both becomes the final asset.',
+          others.length
+            ? 'You are Claude Fable, one of ' + (others.length + 1) + ' 3D modellers. ' + namesOf(others) + (others.length > 1 ? ' model' : ' models') + ' the same asset at the same time, each alone. Afterwards the versions are compared and the best of them becomes the final asset.'
+            : 'You are Claude Fable, the 3D modeller of this asset.',
           '',
           assetLines,
           '',
@@ -874,45 +891,59 @@ async function model3d(task) {
         ].join('\n'),
         { label: task.id + ' 3D Fable: ' + task.assetName, phase: 'Implement', model: 'fable', schema: ASSET },
       ),
-    () => gemini('model3d', '--task-id ' + task.id, 'model3d-' + task.id, task.id + ' 3D Gemini Neon: ' + task.assetName, 'Implement'),
+    ...OUTSIDE.map(seat => () => outside(seat, 'model3d', '--task-id ' + task.id, 'model3d-' + task.id, task.id + ' 3D ' + SEAT_NAME[seat] + ': ' + task.assetName, 'Implement')),
   ])
   const fableOk = Boolean(mine && mine.ok)
-  const geminiOk = Boolean(theirs && theirs.ok)
-  if (!fableOk && !geminiOk) {
-    record(task, 'fable + gemini', false, { notes: 'neither modeller delivered a script' })
-    assets.push({ taskId: task.id, name: task.assetName, ok: false, notes: 'Neither modeller delivered a working script.' })
+  const delivered = OUTSIDE.filter((seat, i) => theirs[i] && theirs[i].ok)
+  const versionOf = seat => theirs[OUTSIDE.indexOf(seat)]
+  if (!fableOk && !delivered.length) {
+    record(task, ['fable'].concat(others).join(' + '), false, { notes: 'no modeller delivered a script' })
+    assets.push({ taskId: task.id, name: task.assetName, ok: false, notes: 'No modeller delivered a working script.' })
     return
   }
-  const critique = fableOk ? await gemini('review3d', '--task-id ' + task.id, 'review3d-' + task.id, task.id + ' Gemini Neon reviews Fable', 'Implement') : null
+  // The other modellers review the script of Fable. GPT Astra is also shown its render.
+  const critiques = fableOk
+    ? await parallel(OUTSIDE.map(seat => () => outside(seat, 'review3d', '--task-id ' + task.id, 'review3d-' + task.id, task.id + ' ' + SEAT_NAME[seat] + ' reviews Fable', 'Implement')))
+    : []
+  const reviewedBy = OUTSIDE.filter((seat, i) => critiques[i] && critiques[i].ok)
 
   const final = await agent(
     [
       teamLine(),
       '',
-      'You are Claude Fable. Finish a 3D asset from the work of two modellers: you and Gemini Neon.',
+      'You are Claude Fable. Finish a 3D asset from the work of its modellers: you, ' + namesOf(OUTSIDE) + '.',
       '',
       assetLines,
       '',
       'What exists:',
       fableOk ? '- Your version: ' + q(dir + '/fable/build.py') + (mine.rendered ? ', with its render ' + q(dir + '/fable/preview.png') : ' (not rendered)') : '- Your version: not delivered.',
-      geminiOk
-        ? '- The version of Gemini Neon: ' + q(theirs.script || dir + '/gemini/build.py') + (theirs.rendered ? ', with its render ' + q(theirs.preview || dir + '/gemini/preview.png') : ' (not rendered: ' + (theirs.detail || 'Blender was not available') + ')')
-        : '- The version of Gemini Neon: not delivered' + (S.seats.gemini.ok ? '.' : ' (its seat is not available in this run).'),
-      critique && critique.ok ? '- The review of your script by Gemini Neon: ' + q(critique.path) : '',
+      OUTSIDE.map(seat => {
+        const v = versionOf(seat)
+        return v && v.ok
+          ? '- The version of ' + SEAT_NAME[seat] + ': ' + q(v.script || dir + '/' + seat + '/build.py') + (v.rendered ? ', with its render ' + q(v.preview || dir + '/' + seat + '/preview.png') : ' (not rendered: ' + (v.detail || 'Blender was not available') + ')')
+          : '- The version of ' + SEAT_NAME[seat] + ': not delivered' + (S.seats[seat].ok ? '.' : ' (its seat is not available in this run).')
+      }).join('\n'),
+      reviewedBy.map(seat => '- The review of your script by ' + SEAT_NAME[seat] + ': ' + q(critiques[OUTSIDE.indexOf(seat)].path)).join('\n'),
       '',
-      'Open both renders and read both scripts. Judge them against the brief, not against each other, and judge the version of Gemini Neon as fairly as your own. Then write the final script: take the better version as the base and bring in what the other does better. Act on each point of the review that is right.',
+      'Open every render and read every script. Judge them against the brief, not against each other, and judge the versions of the other modellers as fairly as your own. Then write the final script: take the best version as the base and bring in what the others do better. Act on each point of the reviews that is right.',
       '',
       'The contract for the script is in ' + q(prompts() + '/blender-contract.md') + '. Save the final script as ' + q(dir + '/final/build.py') + '. ' + blenderLine,
       'Run it with the output folder ' + q(task.assetOutputDir) + ' in the project, so that ' + q(task.assetOutputDir + '/' + task.assetName + '.glb') + ' and preview.png are written there. Look at the render and correct the script until the asset matches the brief. Copy the final script to ' + q(task.assetOutputDir + '/' + task.assetName + '.build.py') + ' so that the asset can be built again. If the brief asks for another format too, export it as well.',
       '',
-      'Return chosen = "fable", "gemini" or "merged" for the base you used, the files you wrote in the project, the path of the final preview, and in the notes what you took from each version and what is still weak.',
+      'Return chosen = "fable", "gemini" (Gemini Neon), "codex" (GPT Astra) or "merged" for the base you used, the files you wrote in the project, the path of the final preview, and in the notes what you took from each version and what is still weak.',
     ].join('\n'),
     { label: task.id + ' 3D final: ' + task.assetName, phase: 'Implement', model: 'fable', schema: ASSET_FINAL },
   )
   const ok = Boolean(final && final.ok)
-  const seats = (fableOk ? ['fable'] : []).concat(geminiOk ? ['gemini'] : [])
+  const seats = (fableOk ? ['fable'] : []).concat(delivered)
   record(task, seats.join(' + '), ok, { files: final ? final.files : [], notes: final ? final.notes : 'the final pass did not finish', chosen: final ? final.chosen : null })
-  if (!geminiOk) escalations.push({ taskId: task.id, from: 'gemini', to: 'fable alone', reason: theirs ? theirs.detail || 'no script' : 'the Gemini seat is not available' })
+  // A modeller that did not deliver leaves the asset to the ones that did.
+  const left = seats.length > 1 ? seats.join(' + ') : seats[0] + ' alone'
+  for (const seat of OUTSIDE) {
+    if (delivered.includes(seat)) continue
+    const v = versionOf(seat)
+    escalations.push({ taskId: task.id, from: seat, to: left, reason: v ? v.detail || 'no script' : 'the ' + SEAT_NAME[seat] + ' seat is not available' })
+  }
   assets.push({
     taskId: task.id,
     name: task.assetName,
@@ -923,7 +954,8 @@ async function model3d(task) {
     preview: final ? final.preview || null : null,
     chosen: final ? final.chosen : null,
     modelledBy: seats,
-    reviewedByGemini: Boolean(critique && critique.ok),
+    reviewedBy,
+    reviewedByGemini: reviewedBy.includes('gemini'),
     brief: task.assetBrief,
     notes: final ? final.notes : 'The final pass did not finish.',
   })
@@ -1185,7 +1217,7 @@ async function makeMusic(task) {
 async function generate3d(task) {
   const fallBack = reason => {
     escalations.push({ taskId: task.id, from: 'generated 3D', to: 'procedural 3D', reason })
-    log(task.id + ': the generated route did not work (' + reason + '). Fable and Gemini Neon model it with Blender.')
+    log(task.id + ': the generated route did not work (' + reason + '). The modellers build it with Blender.')
     return model3d(task)
   }
   if (!S.threeD.skillInstalled || !S.threeD.skillPath) return fallBack('the ' + (S.threeD.skillName || 'text-to-3d-asset') + ' skill is not installed')

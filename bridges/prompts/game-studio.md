@@ -10,7 +10,7 @@ Every task has a kind. The kind decides who does the task, whatever its complexi
 |---|---|---|
 | `code` | The game itself: logic, scenes, interface, build | Claude Opus, Claude Sonnet or Qwen, by complexity |
 | `story` | The storyline and every text the player reads or hears | Claude Fable, reviewed by Gemini Neon. No other model writes game text. |
-| `3d` | A 3D model | Claude Fable and Gemini Neon (route `procedural`), or the local image-to-3D generators (route `generated`) |
+| `3d` | A 3D model | Claude Fable, Gemini Neon and GPT Astra (route `procedural`), or the local image-to-3D generators (route `generated`) |
 | `voice` | Recorded voice lines | The ElevenLabs API |
 | `music` | A piece of music | Claude Fable composes; ElevenLabs Music produces the audio |
 
@@ -25,7 +25,7 @@ Every task has a kind. The kind decides who does the task, whatever its complexi
 
 Choose a route for every asset.
 
-- `procedural`: a Blender script written by Fable and Gemini Neon. Good for hard surfaces and simple shapes: crates, walls, furniture, tools, vehicles, low-poly props. Exact sizes, clean meshes, repeatable.
+- `procedural`: a Blender script. Fable, Gemini Neon and GPT Astra each write one, and Fable finishes the asset from the three. Good for hard surfaces and simple shapes: crates, walls, furniture, tools, vehicles, low-poly props. Exact sizes, clean meshes, repeatable.
 - `generated`: a text prompt becomes an image and then a textured 3D mesh, on the local graphics card. Good for organic shapes: creatures, characters, plants, rocks, anything where the look matters more than exact measurements. Slower, and it needs the local generators. If they are missing, the asset is made by the procedural route.
 
 ## Voice tasks

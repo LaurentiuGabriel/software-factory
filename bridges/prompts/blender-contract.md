@@ -1,6 +1,6 @@
 # The Blender script contract
 
-A 3D asset in the Software Factory is one Python script for Blender, called `build.py`. Two authors each write one, so both scripts must behave the same way from the outside.
+A 3D asset in the Software Factory is one Python script for Blender, called `build.py`. Several authors each write one, so every script must behave the same way from the outside.
 
 ## How the script is run
 

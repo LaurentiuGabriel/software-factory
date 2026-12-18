@@ -9,12 +9,14 @@
 // never swaps in another model under the same name.
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import {
   HOME, loadConfig, parseArgs, resolveCommand, runProcess, tail, ensureOllama, ollamaTags, hasTag, findBlender,
   userHome, ensureFactoryDir, runBridge, finish,
 } from './lib.mjs'
 import { findKey, account, call } from './eleven.mjs'
+import { runCodex } from './codex.mjs'
 
 function stamp(d = new Date()) {
   const p = n => String(n).padStart(2, '0')
@@ -66,6 +68,48 @@ async function checkGemini(cfg, cwd, live) {
     seat.detail = probe.timedOut
       ? '`agy -p` produced nothing within 120s (known print-mode hang without a terminal)'
       : `\`agy -p\` returned no response: ${tail(probe.stderr || probe.stdout, 300)}`
+    return seat
+  }
+  seat.ok = true
+  seat.detail = 'live round trip succeeded'
+  return seat
+}
+
+async function checkCodex(cfg, cwd, live) {
+  const seat = { ok: false, via: 'Codex CLI', model: cfg.codex.model, detail: '' }
+  const cmd = resolveCommand(cfg.codex.command)
+  if (!cmd) {
+    seat.detail =
+      `\`${[].concat(cfg.codex.command)[0]}\` is not on PATH. Install the Codex CLI (npm install -g @openai/codex) ` +
+      'and sign in once with `codex login`.'
+    return seat
+  }
+  const login = await runProcess(cmd, ['login', 'status'], { cwd, timeoutMs: 30000 })
+  if (login.timedOut) {
+    seat.detail = '`codex login status` did not answer within 30s'
+    return seat
+  }
+  if (login.code !== 0) {
+    seat.detail = `the Codex CLI is not signed in: run \`codex login\` once. ${tail(login.stdout || login.stderr, 200)}`.trim()
+    return seat
+  }
+  if (!live) {
+    seat.ok = true
+    seat.detail = 'CLI found and signed in (live round trip skipped)'
+    return seat
+  }
+  // The CLI cannot list the models of an account, so one real round trip is the
+  // check that this account has the model. The reply goes to a temporary file:
+  // a preflight leaves nothing in the project.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-codex-'))
+  let probe
+  try {
+    probe = await runCodex(cfg, cwd, 'Reply with exactly: OK', { replyFile: path.join(scratch, 'reply.md'), timeoutMs: 120000 })
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true })
+  }
+  if (!probe.ok) {
+    seat.detail = probe.timedOut ? '`codex exec` produced nothing within 120s' : probe.detail
     return seat
   }
   seat.ok = true
@@ -181,7 +225,8 @@ await runBridge('preflight', async () => {
   const repos = nestedRepos(cwd)
   const workspace = repos.length >= 3 ? { projects: repos.length, examples: repos.slice(0, 3) } : null
 
-  const [gemini, qwen, elevenlabs] = await Promise.all([checkGemini(cfg, cwd, !flags['no-live']), checkQwen(cfg), checkEleven(cfg, cwd, !flags['no-live'])])
+  const live = !flags['no-live']
+  const [gemini, codex, qwen, elevenlabs] = await Promise.all([checkGemini(cfg, cwd, live), checkCodex(cfg, cwd, live), checkQwen(cfg), checkEleven(cfg, cwd, live)])
 
   let runDir = null
   let runId = null
@@ -206,7 +251,7 @@ await runBridge('preflight', async () => {
     runDir: runDir ? `.factory/runs/${runId}` : null,
     git: isGitRepo(cwd),
     workspace,
-    seats: { gemini, qwen, elevenlabs },
+    seats: { gemini, codex, qwen, elevenlabs },
     threeD: check3d(cfg, cwd),
     bigFiles: cfg.bigFiles,
   })

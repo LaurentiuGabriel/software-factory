@@ -2,10 +2,10 @@
 
 A [Claude Code workflow](https://code.claude.com/docs/en/workflows) in which several models build software together, each doing the part it is best at.
 
-- **Planning.** Claude Opus, Claude Fable and Gemini Neon each write a plan, review each other's plans, and sign off the merged plan.
+- **Planning.** Claude Opus, Claude Fable, Gemini Neon and GPT Astra each write a plan and review each other's plans. Fable merges them, and the other three sign the merged plan off.
 - **Big files.** Claude Haiku reads them once and gives the planners the points that matter.
 - **Building.** Claude Opus takes the complex tasks, Claude Sonnet the medium ones, and a local Qwen 3.8 the simple ones.
-- **3D models.** Claude Fable and Gemini Neon each model the asset in Blender, review each other, and Fable finishes it.
+- **3D models.** Claude Fable, Gemini Neon and GPT Astra each model the asset in Blender. Gemini Neon and GPT Astra review Fable's version, and Fable finishes the asset.
 - **Tests.** Qwen drafts the tests of every feature, Sonnet completes and runs them, and the whole suite must pass before the run ends.
 - **Games.** When the request is a game, a [game studio](#game-studio) opens: Fable and Gemini Neon write the story, ElevenLabs records the voices, Fable composes the music, and every word the player reads is checked against a set of writing rules.
 
@@ -17,15 +17,16 @@ flowchart TD
     DG --> P1[Plan<br/>Opus]
     DG --> P2[Plan<br/>Fable]
     DG --> P3[Plan<br/>Gemini Neon]
-    P1 & P2 & P3 --> CR[Cross-review<br/>each planner reviews the other two]
+    DG --> P4[Plan<br/>GPT Astra]
+    P1 & P2 & P3 & P4 --> CR[Cross-review<br/>each planner reviews the other three]
     CR --> SY[Final plan<br/>Fable merges]
-    SY --> SO{Sign-off<br/>Opus and Gemini Neon}
+    SY --> SO{Sign-off<br/>Opus, Gemini Neon and GPT Astra}
     SO -- blocking objection --> SY
     SO -- approved --> W[Waves of tasks]
     W --> C1[complex<br/>Opus]
     W --> C2[medium<br/>Sonnet]
     W --> C3[simple<br/>Qwen 3.8, checked by Sonnet]
-    W --> C4[3D<br/>Fable and Gemini Neon]
+    W --> C4[3D<br/>Fable, Gemini Neon and GPT Astra]
     W --> C5[Game studio<br/>story, voices, music]
     C1 & C2 & C3 & C4 & C5 --> IG[Integration check<br/>Sonnet, after every wave]
     IG --> T1[Tests per feature<br/>Qwen drafts, Sonnet completes and runs]
@@ -40,13 +41,14 @@ flowchart TD
 | Brief, big-file digests, relays | Claude Haiku | Claude Code agent |
 | Plan, cross-review | Claude Opus, Claude Fable | Claude Code agents |
 | Plan, cross-review, sign-off | Gemini Neon | Antigravity CLI (`agy`) |
+| Plan, cross-review, sign-off | GPT Astra (GPT-6.3-Astra) | Codex CLI (`codex exec`) |
 | Final plan | Claude Fable | Claude Code agent |
 | Sign-off | Claude Opus | Claude Code agent |
 | Complex tasks | Claude Opus | Claude Code agent |
 | Medium tasks | Claude Sonnet | Claude Code agent |
 | Simple tasks | Qwen 3.8 | opencode, with the model served by Ollama |
 | Check of Qwen's work, integration checks | Claude Sonnet | Claude Code agent |
-| 3D modelling | Claude Fable and Gemini Neon | Claude Code agent, and `agy` |
+| 3D modelling | Claude Fable, Gemini Neon and GPT Astra | Claude Code agent, `agy` and `codex exec` |
 | Story and all game text | Claude Fable, reviewed by Gemini Neon | Claude Code agent, and `agy` |
 | Generated 3D assets | Local image and 3D generators, run by Claude Fable | The `text-to-3d-asset` skill |
 | Voice casting | Claude Fable | Claude Code agent |
@@ -61,6 +63,7 @@ The Claude models are named by alias (`opus`, `fable`, `sonnet`, `haiku`), so th
 
 - **Claude Code** with workflows, and **Node.js 20** or later.
 - **Antigravity CLI** for the Gemini Neon seat. It is a separate install from the Antigravity desktop app: `winget install Google.AntigravityCLI`. Sign in once with an interactive `agy` session.
+- **Codex CLI** for the GPT Astra seat: `npm install -g @openai/codex`. Sign in once with `codex login`.
 - **opencode** and **Ollama** for the Qwen seat, with the model pulled: `ollama pull qwen3.8:27b`.
 - **Blender 4** for 3D tasks. Without it the scripts are written but not run.
 - **An ElevenLabs API key** for the voices and the music of a game. Without it the story is still written and the music is still composed, but nothing is recorded.
@@ -118,13 +121,13 @@ Every run keeps its working files in `.factory/runs/<date-time>/` in your projec
 | `digests/` | Haiku's digests of the big files |
 | `plans/`, `reviews/`, `signoff/` | One file per planner |
 | `PLAN.md`, `plan.json` | The final plan, for people and for the programs |
-| `prompts/` | Every prompt sent to Gemini Neon and Qwen, and Qwen's transcripts |
-| `receipts/` | One record per call to Gemini Neon or Qwen: model, duration, result |
+| `prompts/` | Every prompt sent to Gemini Neon, GPT Astra and Qwen, with GPT Astra's replies and Qwen's transcripts |
+| `receipts/` | One record per call to Gemini Neon, GPT Astra or Qwen: model, duration, result |
 | `assets/` | The 3D candidates of each modeller |
 
 ## 3D assets
 
-For a task of kind `3d`, Fable and Gemini Neon each write a Blender Python script to the same [contract](bridges/prompts/blender-contract.md). Blender builds and renders both. Gemini Neon reviews Fable's script, and Fable writes the final version from the two candidates and that review. The asset, its preview and the script that builds it go into the folder the plan names.
+For a task of kind `3d`, Fable, Gemini Neon and GPT Astra each write a Blender Python script to the same [contract](bridges/prompts/blender-contract.md). Blender builds and renders all three. Gemini Neon and GPT Astra review Fable's script; GPT Astra is also shown its render. Fable writes the final version from the three candidates and the two reviews. The asset, its preview and the script that builds it go into the folder the plan names.
 
 At the end, Claude shows you the preview and asks whether you are satisfied. If you are not, the `software-factory-3d-feedback` skill takes over:
 
@@ -138,7 +141,7 @@ The studio opens by itself when the brief says the request is a video game. A pl
 | Kind | What happens |
 |---|---|
 | `story` | Fable writes the storyline and every text the player reads or hears. Gemini Neon reviews it, and Fable revises. If Fable fails, Gemini Neon writes. No other model writes game text: if both fail, the task fails. |
-| `3d` | Each asset has a route. `procedural`: Fable and Gemini Neon write Blender scripts, as described above. `generated`: Fable runs the `text-to-3d-asset` skill, which turns a prompt into an image and the image into a textured mesh on the local graphics card. If the generators are missing, the asset is made by the procedural route. |
+| `3d` | Each asset has a route. `procedural`: Fable, Gemini Neon and GPT Astra write Blender scripts, as described above. `generated`: Fable runs the `text-to-3d-asset` skill, which turns a prompt into an image and the image into a textured mesh on the local graphics card. If the generators are missing, the asset is made by the procedural route. |
 | `voice` | Fable gives each character a voice from your ElevenLabs account. The bridge records each line of a voice script as one audio file. |
 | `music` | Fable writes a score and a description of the piece. The bridge writes the score as a MIDI file, and ElevenLabs Music produces the audio from the description. |
 
@@ -200,11 +203,13 @@ Check the licence terms of your ElevenLabs plan before you ship generated music 
 
 ## When a seat is missing
 
-Preflight checks each seat before any work depends on it. For Gemini Neon it makes a real round trip through `agy`. For Qwen it checks that opencode is installed, that Ollama answers and that the model is there. A seat that fails stays empty, and the report says so. No other model is put in its place under its name.
+Preflight checks each seat before any work depends on it. For Gemini Neon it makes a real round trip through `agy`, and for GPT Astra one through `codex exec`. For Qwen it checks that opencode is installed, that Ollama answers and that the model is there. A seat that fails stays empty, and the report says so. No other model is put in its place under its name.
 
 | Missing | What happens |
 |---|---|
-| Gemini Neon | Opus and Fable plan and review without it. 3D assets are made by Fable alone. |
+| Gemini Neon | The other planners plan, review and sign off without it. 3D assets are modelled by Fable and GPT Astra. |
+| GPT Astra | The other planners plan, review and sign off without it. 3D assets are modelled by Fable and Gemini Neon. |
+| Both of them | Opus and Fable plan, and Opus signs off. 3D assets are made by Fable alone. |
 | Qwen 3.8 | Simple tasks go to Sonnet, and Sonnet writes the tests from the start. Each task shows that it was meant for Qwen. |
 | ElevenLabs | No voice is recorded and no audio is produced. The voice and music tasks are reported as not done. Story, casting sheet, score and MIDI file are still made. |
 | The 3D generators | Assets on the `generated` route are made by the procedural route. |
@@ -225,6 +230,10 @@ Settings are in `factory.config.json`, next to the installed bridges (`.claude/s
 | `gemini.command` | `agy` | The Antigravity CLI |
 | `gemini.model` | `gemini-4-neon-high` | A slug from `agy models` |
 | `gemini.timeoutMinutes` | `20` | Limit for one Gemini call |
+| `codex.command` | `codex` | The Codex CLI |
+| `codex.model` | `gpt-6.3-astra` | The model that takes the GPT Astra seat |
+| `codex.effort` | `high` | Its reasoning effort: one word that the model accepts, such as `medium` or `xhigh` |
+| `codex.timeoutMinutes` | `20` | Limit for one Codex call |
 | `qwen.command` | `opencode` | The harness that gives Qwen its file tools |
 | `qwen.model` | `qwen3.8:27b` | The Ollama model |
 | `qwen.ollamaUrl` | `http://127.0.0.1:11434` | Where Ollama listens |
@@ -251,6 +260,7 @@ Settings are in `factory.config.json`, next to the installed bridges (`.claude/s
 ## Safety
 
 - **Gemini Neon** is asked to work read-only. Its reply is the deliverable, and the bridge saves it. For the planning calls the bridge also checks: if a project file changed during the call, the call fails and names the file. Print mode cannot approve tools, so the model is told to stay away from the shell.
+- **GPT Astra** runs in the read-only sandbox of the Codex CLI: it can read and search the project and cannot change it. Its reply is the deliverable. For a 3D model the bridge saves the script from the reply and runs Blender itself. The check for changed files applies to its planning calls as well. No session is kept in your Codex history.
 - **Qwen** may edit files inside the project. Shell commands, web access and paths outside the project are denied in the opencode configuration the bridge writes.
 - **No task text on a command line.** Each bridge writes the prompt to a file and passes the CLI one fixed sentence that points at it.
 - **Ids and paths from the plan are checked** before they are used. A model wrote the plan.
@@ -259,7 +269,7 @@ Settings are in `factory.config.json`, next to the installed bridges (`.claude/s
 
 ## Cost
 
-A run uses many agents: three planners, three reviewers, one agent per task, one or two per feature for tests, and small Haiku relays around every call to Gemini Neon or Qwen. Use `plan` mode first for large requests, and read the plan before you build it.
+A run uses many agents: four planners, four reviewers, one agent per task, one or two per feature for tests, and small Haiku relays around every call to Gemini Neon, GPT Astra or Qwen. The calls to Gemini Neon and GPT Astra use the plans of your Antigravity and Codex accounts. Use `plan` mode first for large requests, and read the plan before you build it.
 
 ## Tests
 
@@ -267,14 +277,14 @@ A run uses many agents: three planners, three reviewers, one agent per task, one
 npm test
 ```
 
-The suite runs the real workflow script and the real bridges. Only the models are replaced: scripted Claude agents, stub `agy` and `opencode` programs, and a small fake Ollama server. It covers the routing by complexity, every hand-over described above, the one-at-a-time rule for Qwen, the wave scheduling, and the bridges' handling of hangs, empty replies and hostile input.
+The suite runs the real workflow script and the real bridges. Only the models are replaced: scripted Claude agents, stub `agy`, `codex` and `opencode` programs, and a small fake Ollama server. It covers the routing by complexity, every hand-over described above, the one-at-a-time rule for Qwen, the wave scheduling, and the bridges' handling of hangs, empty replies and hostile input.
 
 ## Repository layout
 
 | Path | Content |
 |---|---|
 | `workflows/software-factory.js` | The workflow script |
-| `bridges/` | The programs that call Gemini Neon and Qwen, and their prompt templates |
+| `bridges/` | The programs that call Gemini Neon, GPT Astra and Qwen, and their prompt templates |
 | `skills/software-factory-3d-feedback/` | The skill for a 3D asset that does not satisfy |
 | `skills/software-factory-ableton/` | The skill that lays a composed score out in Ableton Live |
 | `factory.config.json` | Default settings |

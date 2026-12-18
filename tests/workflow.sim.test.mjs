@@ -28,10 +28,10 @@ test('full run: every seat does its own part', async t => {
   assert.deepEqual(errors, [])
   assert.equal(result.ok, true, JSON.stringify(result.notes))
 
-  // Planning: Opus and Fable as Claude agents, Gemini Neon through its bridge.
+  // Planning: Opus and Fable as Claude agents, Gemini Neon and GPT Astra through their bridges.
   assert.deepEqual(callsMatching(world, /^plan: Claude/).map(c => c.model).sort(), ['fable', 'opus'])
   assert.deepEqual(callsMatching(world, /^review by Claude/).map(c => c.model).sort(), ['fable', 'opus'])
-  for (const f of ['plans/gemini.md', 'reviews/gemini.md', 'signoff/gemini.md', 'plan.json', 'PLAN.md']) {
+  for (const f of ['plans/gemini.md', 'reviews/gemini.md', 'signoff/gemini.md', 'plans/codex.md', 'reviews/codex.md', 'signoff/codex.md', 'plan.json', 'PLAN.md']) {
     assert.ok(fs.existsSync(world.file(f)), f + ' should be on the blackboard')
   }
   assert.equal(callsMatching(world, /^final plan$/)[0].model, 'fable')
@@ -39,13 +39,25 @@ test('full run: every seat does its own part', async t => {
   const kinds = world.stubCalls().filter(c => c.tool === 'agy').map(c => c.kind)
   for (const k of ['plan', 'review', 'signoff', 'model3d', 'review3d']) assert.ok(kinds.includes(k), 'Gemini should have been asked for: ' + k)
   assert.ok(world.stubCalls().filter(c => c.tool === 'agy').every(c => c.model === 'gemini-4-neon-high'))
+  const astra = world.stubCalls().filter(c => c.tool === 'codex')
+  for (const k of ['plan', 'review', 'signoff', 'model3d', 'review3d']) assert.ok(astra.some(c => c.kind === k), 'GPT Astra should have been asked for: ' + k)
+  assert.ok(astra.every(c => c.model === 'gpt-6.3-astra' && c.sandbox === 'read-only'))
+  // Every planner reviews the plans of all the others, and the merge reads all four.
+  const opusReview = callsMatching(world, /^review by Claude Opus$/)[0].prompt
+  for (const p of ['plans/fable.md', 'plans/gemini.md', 'plans/codex.md']) assert.ok(opusReview.includes(p), p)
+  assert.match(fs.readFileSync(world.file('prompts/codex-review.md'), 'utf8'), /plans\/fable\.md[\s\S]*plans\/gemini\.md[\s\S]*plans\/opus\.md/)
+  const merge = callsMatching(world, /^final plan$/)[0].prompt
+  assert.match(merge, /- GPT Astra: `[^`]+\/plans\/codex\.md`/)
+  assert.match(merge, /- by GPT Astra: `[^`]+\/reviews\/codex\.md`/)
+  // GPT Astra works in planning and 3D only: no code task, no test and no game text goes to it.
+  assert.ok(result.tasks.filter(a => a.kind === 'code').every(a => !a.seat.includes('codex')))
 
   // Routing by complexity.
   const seatOf = id => result.tasks.find(a => a.taskId === id).seat
   assert.equal(seatOf('T1'), 'opus')
   assert.equal(seatOf('T2'), 'sonnet')
   assert.equal(seatOf('T3'), 'qwen')
-  assert.equal(seatOf('T4'), 'fable + gemini')
+  assert.equal(seatOf('T4'), 'fable + gemini + codex')
   assert.equal(callsMatching(world, /^T1 Opus: /)[0].model, 'opus')
   assert.equal(callsMatching(world, /^T2 Sonnet: /)[0].model, 'sonnet')
   assert.equal(callsMatching(world, /^T3 (Opus|Sonnet): /).length, 0, 'no Claude model may do the simple task while Qwen works')
@@ -58,13 +70,19 @@ test('full run: every seat does its own part', async t => {
   assert.ok(logs.some(l => /^Wave 2 of 2: T2$/.test(l)))
   assert.ok(callsMatching(world, /^T1 Opus: /)[0].end < callsMatching(world, /^T2 Sonnet: /)[0].start)
 
-  // 3D: both modellers, Gemini reviews Fable, Fable finishes.
+  // 3D: three modellers, Gemini Neon and GPT Astra review Fable, Fable finishes.
   assert.equal(callsMatching(world, /3D Fable: crate$/)[0].model, 'fable')
   assert.equal(callsMatching(world, /3D final: crate$/)[0].model, 'fable')
-  assert.match(callsMatching(world, /3D final: crate$/)[0].prompt, /reviews\/3d-T4-gemini\.md/)
+  assert.match(callsMatching(world, /3D Fable: crate$/)[0].prompt, /one of 3 3D modellers\. Gemini Neon and GPT Astra model the same asset/)
+  const finish = callsMatching(world, /3D final: crate$/)[0].prompt
+  assert.match(finish, /reviews\/3d-T4-gemini\.md/)
+  assert.match(finish, /reviews\/3d-T4-codex\.md/)
+  assert.match(finish, /The version of GPT Astra: `[^`]+\/assets\/T4\/codex\/build\.py`/)
   assert.ok(fs.existsSync(world.file('assets/T4/gemini/build.py')))
+  assert.ok(fs.existsSync(world.file('assets/T4/codex/build.py')))
   assert.equal(result.assets.length, 1)
-  assert.deepEqual(result.assets[0].modelledBy, ['fable', 'gemini'])
+  assert.deepEqual(result.assets[0].modelledBy, ['fable', 'gemini', 'codex'])
+  assert.deepEqual(result.assets[0].reviewedBy, ['gemini', 'codex'])
   assert.match(result.followUp.join('\n'), /software-factory-3d-feedback/)
 
   // Tests: Qwen drafts each code feature, Sonnet completes every feature.
@@ -129,13 +147,64 @@ test('Gemini seat missing: the seat stays empty and the run says so', async t =>
   assert.equal(world.stubCalls().filter(c => c.tool === 'agy').length, 0)
   assert.ok(!world.commands.some(c => c.includes('gemini.mjs')), 'no Gemini bridge call when the seat is down')
   assert.match(result.notes.join('\n'), /Gemini Neon was not available/)
-  // No Claude model takes the Gemini seat.
-  assert.equal(callsMatching(world, /^plan: /).length, 2)
+  // No Claude model takes the Gemini seat. The other three planners carry on.
+  assert.equal(callsMatching(world, /^plan: Claude/).length, 2)
+  assert.equal(callsMatching(world, /^plan: GPT Astra$/).length, 1)
   assert.equal(callsMatching(world, /Gemini/).length, 0)
-  // 3D falls to Fable alone, and that is recorded.
-  assert.equal(result.tasks.find(a => a.taskId === 'T4').seat, 'fable')
-  assert.deepEqual(result.escalations.map(e => [e.taskId, e.from]), [['T4', 'gemini']])
+  // 3D is modelled by the two that are left, and that is recorded.
+  assert.equal(result.tasks.find(a => a.taskId === 'T4').seat, 'fable + codex')
+  assert.deepEqual(result.escalations.map(e => [e.taskId, e.from, e.to]), [['T4', 'gemini', 'fable + codex']])
+  assert.match(callsMatching(world, /3D Fable: crate$/)[0].prompt, /one of 2 3D modellers\. GPT Astra models the same asset/)
   assert.equal(result.ok, true)
+})
+
+test('GPT Astra seat missing: the seat stays empty and the run says so', async t => {
+  const { world, result, errors } = await factory({ noCodex: true })
+  t.after(() => world.close())
+  assert.deepEqual(errors, [])
+  assert.equal(result.seats.codex.ok, false)
+  assert.match(result.seats.codex.detail, /not on PATH/)
+  assert.ok(!world.commands.some(c => c.includes('codex.mjs')), 'no Codex bridge call when the seat is down')
+  assert.match(result.notes.join('\n'), /GPT Astra was not available, so its seat stayed empty/)
+  assert.equal(callsMatching(world, /GPT Astra/).length, 0)
+  assert.ok(!callsMatching(world, /^final plan$/)[0].prompt.includes('plans/codex.md'))
+  assert.equal(result.tasks.find(a => a.taskId === 'T4').seat, 'fable + gemini')
+  assert.deepEqual(result.escalations.map(e => [e.taskId, e.from, e.to]), [['T4', 'codex', 'fable + gemini']])
+  assert.deepEqual(result.assets[0].reviewedBy, ['gemini'])
+  assert.equal(result.ok, true)
+})
+
+test('both outside seats missing: Opus and Fable plan, and Fable models alone', async t => {
+  const { world, result, errors } = await factory({ noGemini: true, noCodex: true })
+  t.after(() => world.close())
+  assert.deepEqual(errors, [])
+  assert.equal(callsMatching(world, /^plan: /).length, 2)
+  assert.equal(callsMatching(world, /^sign-off: /).length, 1)
+  assert.equal(result.tasks.find(a => a.taskId === 'T4').seat, 'fable')
+  assert.deepEqual(result.escalations.map(e => [e.from, e.to]), [['gemini', 'fable alone'], ['codex', 'fable alone']])
+  assert.match(callsMatching(world, /3D Fable: crate$/)[0].prompt, /You are Claude Fable, the 3D modeller of this asset\./)
+  assert.equal(result.ok, true)
+})
+
+test('an objection from GPT Astra counts like any other, and a GPT Astra that keeps failing is closed', async t => {
+  const blocked = await factory({ codexMode: 'block' }, { mode: 'plan' })
+  t.after(() => blocked.world.close())
+  assert.deepEqual(blocked.errors, [])
+  assert.equal(blocked.world.revisions.length, 1)
+  assert.match(blocked.world.revisions[0], /GPT Astra: Feature F3 names no triangle budget/)
+  assert.deepEqual(blocked.result.dissent, ['GPT Astra: Feature F3 names no triangle budget a test can check. Add one to its criteria.'])
+
+  // No reply to the plan, no reply to the review: two failures in a row close the seat before the sign-off.
+  const silent = await factory({ codexMode: 'empty' }, { mode: 'plan' })
+  t.after(() => silent.world.close())
+  assert.deepEqual(silent.errors, [])
+  assert.deepEqual(silent.world.stubCalls().filter(c => c.tool === 'codex').map(c => c.kind), ['plan', 'review'])
+  assert.equal(silent.result.seats.codex.ok, false)
+  const notes = silent.result.notes.join('\n')
+  assert.match(notes, /GPT Astra did not deliver "plan": codex returned an empty reply/)
+  assert.match(notes, /codex seat is closed/)
+  assert.ok(!callsMatching(silent.world, /^final plan$/)[0].prompt.includes('plans/codex.md'), 'a plan that was not delivered is not merged')
+  assert.equal(silent.result.ok, true)
 })
 
 test('Qwen model not pulled: simple tasks go to Sonnet, openly', async t => {

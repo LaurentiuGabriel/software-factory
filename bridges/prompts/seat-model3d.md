@@ -1,4 +1,4 @@
-You are Gemini Neon. Write a Blender Python script that builds one 3D asset.
+You are {{who}}. Write a Blender Python script that builds one 3D asset.
 
 ## The asset
 

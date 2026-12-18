@@ -499,7 +499,7 @@ test('a game: story by Fable with Neon as second writer, text checked, voices an
   assert.deepEqual([result.music[0].midi, result.music[0].audio], ['assets/audio/music/theme.mid', 'assets/audio/music/theme.mp3'])
 
   // The generated 3D route is not installed in this world: the asset is modelled the other way, and that is said.
-  assert.equal(seat('T5').seat, 'fable + gemini')
+  assert.equal(seat('T5').seat, 'fable + gemini + codex')
   assert.deepEqual(result.escalations.filter(e => e.taskId === 'T5').map(e => [e.from, e.to]), [['generated 3D', 'procedural 3D']])
 
   // The final check, and what the main session is told to do.
@@ -538,6 +538,10 @@ test('no model but Fable and Gemini Neon ever writes story or game text', async 
   assert.ok(writers(nobody.world).every(c => c.model === 'fable'))
   assert.equal(nobody.world.stubCalls().filter(c => c.tool === 'opencode' && c.id === 'T1').length, 0)
   assert.ok(!nobody.world.calls.some(c => /^T1 (Opus|Sonnet): /.test(c.label)), 'no code model may take the story task')
+  // GPT Astra is in this run, and plans it. It is not a writer: its bridge is never asked for story work.
+  assert.equal(nobody.result.seats.codex.ok, true)
+  assert.ok(nobody.world.commands.some(c => /codex\.mjs" plan /.test(c)))
+  assert.ok(nobody.world.commands.filter(c => c.includes('codex.mjs')).every(c => /codex\.mjs" (plan|review|signoff|model3d|review3d) /.test(c)), 'GPT Astra plans and models; it never writes game text')
   // With no script, no voice is recorded.
   assert.equal(nobody.world.eleven.tts.length, 0)
   assert.equal(nobody.result.tasks.find(a => a.taskId === 'T3').ok, false)

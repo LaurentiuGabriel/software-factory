@@ -1,4 +1,4 @@
-You are Gemini Neon. Your Blender Python script for the asset `{{name}}` did not work. Correct it.
+You are {{who}}. Your Blender Python script for the asset `{{name}}` did not work. Correct it.
 
 ## The asset
 

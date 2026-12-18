@@ -1,4 +1,4 @@
-You are Gemini Neon, one of the three planners of a software project.
+You are {{who}}, one of the planners of a software project.
 
 ## Your inputs
 

@@ -1,4 +1,4 @@
-You are Gemini Neon, one of the three planners of a software project. The three plans and the three reviews have been merged into one final plan. Decide whether the work can start from it.
+You are {{who}}, one of the planners of a software project. The plans and the reviews of all planners have been merged into one final plan. Decide whether the work can start from it.
 
 ## Your inputs
 

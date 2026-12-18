@@ -1,4 +1,4 @@
-You are Gemini Neon, one of the three planners of a software project. You have written your plan. Now review the plans of the other planners.
+You are {{who}}, one of the planners of a software project. You have written your plan. Now review the plans of the other planners.
 
 ## Your inputs
 

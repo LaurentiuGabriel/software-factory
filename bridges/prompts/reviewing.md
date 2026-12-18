@@ -1,6 +1,6 @@
 # How to review the other plans
 
-You wrote one of three plans for the same request. Now review the other two. Your review decides what goes into the merged plan, so be exact and be fair: the aim is the best final plan, not a win for yours.
+You wrote one of several plans for the same request. Now review the others. Your review decides what goes into the merged plan, so be exact and be fair: the aim is the best final plan, not a win for yours.
 
 Check each plan against the brief and against the project itself. Open files to verify a claim when it matters.
 

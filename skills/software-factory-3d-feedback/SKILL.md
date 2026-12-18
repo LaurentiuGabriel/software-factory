@@ -11,7 +11,7 @@ description: >-
 
 # Software Factory: a 3D asset that does not satisfy
 
-The Software Factory models 3D assets in code: Claude Fable and Gemini Neon each write a Blender script, review each other, and Fable finishes the asset. That is fast and repeatable, but it suits hard-surface and simple shapes. When the user is not satisfied with the result, this skill replaces it with a generated one: text to image to 3D mesh, through the `text-to-3d-asset` skill.
+The Software Factory models 3D assets in code: Claude Fable, Gemini Neon and GPT Astra each write a Blender script, Fable's script is reviewed by the other two, and Fable finishes the asset. That is fast and repeatable, but it suits hard-surface and simple shapes. When the user is not satisfied with the result, this skill replaces it with a generated one: text to image to 3D mesh, through the `text-to-3d-asset` skill.
 
 ## 1. Find the asset
 

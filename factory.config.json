@@ -4,6 +4,12 @@
     "model": "gemini-4-neon-high",
     "timeoutMinutes": 20
   },
+  "codex": {
+    "command": "codex",
+    "model": "gpt-6.3-astra",
+    "effort": "high",
+    "timeoutMinutes": 20
+  },
   "qwen": {
     "command": "opencode",
     "provider": "ollama",

@@ -63,7 +63,7 @@ test('the run folder must be a real folder under .factory/runs', t => {
 
 test('a template with a missing value fails; values are not expanded twice', () => {
   assert.throws(() => renderTemplate('qwen-implement', { id: 'T1' }), /needs a value for \{\{title\}\}/)
-  const text = renderTemplate('gemini-model3d-repair', { name: 'crate', title: 't', brief: 'b', script: 's.py', contract: 'C', error: 'KeyError: {{name}}' })
+  const text = renderTemplate('seat-model3d-repair', { who: 'Gemini Neon', name: 'crate', title: 't', brief: 'b', script: 's.py', contract: 'C', error: 'KeyError: {{name}}' })
   assert.match(text, /KeyError: \{\{name\}\}/, 'text from a model must be inserted as it is')
   assert.ok(!text.includes('{{error}}'))
 })
@@ -71,9 +71,9 @@ test('a template with a missing value fails; values are not expanded twice', () 
 test('every template renders completely with the values its bridge supplies', () => {
   const dir = new URL('../bridges/prompts/', import.meta.url)
   const all = Object.fromEntries(
-    ['brief', 'digests', 'instructions', 'plans', 'plan', 'name', 'title', 'contract', 'script', 'error', 'id', 'description', 'files', 'acceptance', 'feedback', 'testCommand', 'textFiles', 'voiceScript', 'guide', 'report'].map(k => [k, `<${k}>`]),
+    ['who', 'render', 'brief', 'digests', 'instructions', 'plans', 'plan', 'name', 'title', 'contract', 'script', 'error', 'id', 'description', 'files', 'acceptance', 'feedback', 'testCommand', 'textFiles', 'voiceScript', 'guide', 'report'].map(k => [k, `<${k}>`]),
   )
-  const templates = fs.readdirSync(dir).filter(f => /^(gemini|qwen)-/.test(f))
+  const templates = fs.readdirSync(dir).filter(f => /^(seat|gemini|qwen)-/.test(f))
   assert.equal(templates.length, 12)
   for (const f of templates) assert.ok(!/\{\{\w+\}\}/.test(renderTemplate(f.replace(/\.md$/, ''), all)), f)
 })
@@ -161,6 +161,7 @@ test('gemini plan: the reply is saved as the plan and a receipt is written', asy
   assert.match(w.stubCalls()[0].message, /never the terminal/)
   // The full prompt is on the blackboard, with the shared planning instructions inlined.
   const prompt = fs.readFileSync(w.file('prompts/gemini-plan.md'), 'utf8')
+  assert.match(prompt, /^You are Gemini Neon, one of the planners/)
   assert.match(prompt, /# How to write your plan/)
   assert.match(prompt, /\.factory\/runs\/r1\/brief\.md/)
   assert.ok(fs.existsSync(w.file('receipts/gemini-plan-1.json')))
@@ -249,6 +250,154 @@ test('gemini: hostile flags are refused before anything runs', async t => {
     assert.equal(r.json.ok, false)
     assert.match(r.json.error, re)
   }
+  assert.equal(w.stubCalls().length, 0, 'the CLI must not have been called')
+})
+
+// ---------------------------------------------------------------------------
+// GPT Astra bridge (Codex CLI)
+
+test('codex plan: the reply file is saved as the plan, from a read-only run', async t => {
+  const w = await world()
+  t.after(() => w.close())
+  const r = await runBridgeCli(w, 'codex.mjs', ['plan', '--run', RUN])
+  assert.equal(r.code, 0, JSON.stringify(r.json))
+  assert.equal(r.json.ok, true)
+  assert.deepEqual([r.json.seat, r.json.via, r.json.model, r.json.path], ['codex', 'Codex CLI', 'gpt-6.3-astra', RUN + '/plans/codex.md'])
+  assert.match(fs.readFileSync(w.file('plans/codex.md'), 'utf8'), /^# Plan by GPT Astra/)
+  // The CLI is held to its read-only sandbox, keeps no session, and gets the configured model and effort.
+  const call = w.stubCalls()[0]
+  assert.deepEqual([call.tool, call.model, call.sandbox, call.config, call.ephemeral], ['codex', 'gpt-6.3-astra', 'read-only', 'model_reasoning_effort=high', true])
+  // One fixed sentence on the command line; the task is in the file it points at.
+  assert.match(call.message, /^Read the file \.factory\/runs\/r1\/prompts\/codex-plan\.md and follow the instructions in it exactly\. This run is read-only/)
+  assert.ok(!/["%^&|<>!]/.test(call.message), 'the sentence must be safe to pass through a Windows batch file')
+  const prompt = fs.readFileSync(w.file('prompts/codex-plan.md'), 'utf8')
+  assert.match(prompt, /^You are GPT Astra, one of the planners/)
+  assert.match(prompt, /# How to write your plan/)
+  assert.ok(fs.existsSync(w.file('prompts/codex-plan.reply.md')), 'the raw reply is kept next to its prompt')
+  assert.ok(fs.existsSync(w.file('receipts/codex-plan-1.json')))
+})
+
+test('codex: no reply, an error from the CLI and a hang are failures', async t => {
+  for (const [mode, re] of [['empty', /empty reply/], ['error', /codex exited 1: You have hit your usage limit/]]) {
+    const w = await world({ codexMode: mode })
+    t.after(() => w.close())
+    const r = await runBridgeCli(w, 'codex.mjs', ['plan', '--run', RUN])
+    assert.equal(r.json.ok, false, mode)
+    assert.match(r.json.detail, re)
+    assert.ok(!fs.existsSync(w.file('plans/codex.md')), 'nothing is saved as a plan when the seat failed')
+  }
+  const w = await world({ codexMode: 'hang', codexMinutes: 0.02 })
+  t.after(() => w.close())
+  const started = Date.now()
+  const r = await runBridgeCli(w, 'codex.mjs', ['plan', '--run', RUN])
+  assert.ok(Date.now() - started < 20000, 'the hang must be cut off by the time limit')
+  assert.equal(r.json.ok, false)
+  assert.match(r.json.detail, /did not finish within its time limit/)
+})
+
+test('codex: an old reply file is never taken for the answer of a new call', async t => {
+  const w = await world({ codexMode: 'empty' })
+  t.after(() => w.close())
+  fs.writeFileSync(w.file('prompts/codex-plan.reply.md'), '# Plan from an earlier call\n\n' + 'x'.repeat(600))
+  const r = await runBridgeCli(w, 'codex.mjs', ['plan', '--run', RUN])
+  assert.equal(r.json.ok, false)
+  assert.match(r.json.detail, /empty reply/)
+})
+
+test('codex: a planning call that edits the project fails and names the files', async t => {
+  const w = await world({ codexMode: 'meddle' })
+  t.after(() => w.close())
+  const r = await runBridgeCli(w, 'codex.mjs', ['plan', '--run', RUN])
+  assert.equal(r.json.ok, false)
+  assert.deepEqual(r.json.changed, ['src/core.js'])
+  assert.match(r.json.detail, /GPT Astra changed project files during a read-only call: src\/core\.js/)
+  assert.ok(!fs.existsSync(w.file('plans/codex.md')))
+})
+
+test('codex review reads the plans of the others; sign-off returns the verdict', async t => {
+  const w = await world({ codexMode: 'block' })
+  t.after(() => w.close())
+  const none = await runBridgeCli(w, 'codex.mjs', ['review', '--run', RUN])
+  assert.match(none.json.error, /no other plans/)
+  fs.writeFileSync(w.file('plans/opus.md'), '# Opus\n')
+  fs.writeFileSync(w.file('plans/gemini.md'), '# Gemini\n')
+  fs.writeFileSync(w.file('plans/codex.md'), '# Its own plan\n')
+  const review = await runBridgeCli(w, 'codex.mjs', ['review', '--run', RUN])
+  assert.deepEqual([review.json.ok, review.json.path], [true, RUN + '/reviews/codex.md'])
+  const prompt = fs.readFileSync(w.file('prompts/codex-review.md'), 'utf8')
+  assert.match(prompt, /plans\/opus\.md/)
+  assert.match(prompt, /plans\/gemini\.md/)
+  assert.ok(!prompt.includes('plans/codex.md'), 'a planner does not review its own plan')
+  const sign = await runBridgeCli(w, 'codex.mjs', ['signoff', '--run', RUN])
+  assert.deepEqual([sign.json.ok, sign.json.verdict], [true, 'BLOCK'])
+  assert.deepEqual(sign.json.blocking, ['Feature F3 names no triangle budget a test can check. Add one to its criteria.'])
+  assert.ok(fs.existsSync(w.file('signoff/codex.md')))
+})
+
+test('codex model3d: the script comes from the reply and lands in its own folder', async t => {
+  const w = await world()
+  t.after(() => w.close())
+  const r = await runBridgeCli(w, 'codex.mjs', ['model3d', '--run', RUN, '--task-id', 'T4'])
+  assert.deepEqual([r.json.ok, r.json.rendered, r.json.attempts, r.json.script], [true, false, 1, RUN + '/assets/T4/codex/build.py'])
+  assert.match(fs.readFileSync(w.file('assets/T4/codex/build.py'), 'utf8'), /^import bpy/)
+  const prompt = fs.readFileSync(w.file('prompts/codex-model3d-T4-1.md'), 'utf8')
+  assert.match(prompt, /^You are GPT Astra\. Write a Blender Python script/)
+  assert.match(prompt, /# The Blender script contract/)
+  assert.equal(w.stubCalls()[0].sandbox, 'read-only', 'the bridge saves the script; the model needs no write access')
+
+  const bad = await world({ codexMode: 'bad-script' })
+  t.after(() => bad.close())
+  const b = await runBridgeCli(bad, 'codex.mjs', ['model3d', '--run', RUN, '--task-id', 'T4'])
+  assert.deepEqual([b.json.ok, b.json.attempts], [false, 3])
+  assert.match(b.json.detail, /no working script after 3 attempts/)
+})
+
+test('codex review3d: the render of the script goes along as an image, when there is one', async t => {
+  const w = await world()
+  t.after(() => w.close())
+  const none = await runBridgeCli(w, 'codex.mjs', ['review3d', '--run', RUN, '--task-id', 'T4'])
+  assert.match(none.json.error, /no Fable script to review/)
+
+  fs.mkdirSync(w.file('assets/T4/fable'), { recursive: true })
+  fs.writeFileSync(w.file('assets/T4/fable/build.py'), 'import bpy\n')
+  const blind = await runBridgeCli(w, 'codex.mjs', ['review3d', '--run', RUN, '--task-id', 'T4'])
+  assert.deepEqual([blind.json.ok, blind.json.sawRender, blind.json.path], [true, false, RUN + '/reviews/3d-T4-codex.md'])
+  assert.deepEqual(w.stubCalls()[0].images, [])
+  assert.match(fs.readFileSync(w.file('prompts/codex-review3d-T4.md'), 'utf8'), /There is no render to look at/)
+
+  fs.writeFileSync(w.file('assets/T4/fable/preview.png'), 'not really a picture')
+  const seeing = await runBridgeCli(w, 'codex.mjs', ['review3d', '--run', RUN, '--task-id', 'T4'])
+  assert.deepEqual([seeing.json.ok, seeing.json.sawRender], [true, true])
+  const call = w.stubCalls()[1]
+  assert.equal(call.images.length, 1)
+  assert.match(call.images[0].replace(/\\/g, '/'), /assets\/T4\/fable\/preview\.png$/)
+  assert.match(call.message, /The attached image belongs to those instructions/)
+  assert.match(fs.readFileSync(w.file('prompts/codex-review3d-T4.md'), 'utf8'), /A render of what the script builds is attached/)
+
+  // Gemini Neon reviews the same script without the picture.
+  const neon = await runBridgeCli(w, 'gemini.mjs', ['review3d', '--run', RUN, '--task-id', 'T4'])
+  assert.deepEqual([neon.json.ok, neon.json.sawRender], [true, false])
+})
+
+test('codex: hostile flags and a bad effort setting are refused', async t => {
+  const w = await world()
+  t.after(() => w.close())
+  for (const [argv, re] of [
+    [['model3d', '--run', RUN, '--task-id', '../../x'], /--task-id must be/],
+    [['model3d', '--run', RUN, '--task-id', 'T1'], /not a 3D task/],
+    [['plan', '--run', '..'], /--run must be a folder under/],
+    [['story', '--run', RUN, '--task-id', 'T1'], /unknown task "story"/],
+  ]) {
+    const r = await runBridgeCli(w, 'codex.mjs', argv)
+    assert.equal(r.code, 1)
+    assert.match(r.json.error, re)
+  }
+  const cfg = JSON.parse(fs.readFileSync(w.env.SOFTWARE_FACTORY_CONFIG, 'utf8'))
+  cfg.codex.effort = 'high" --dangerously-bypass-approvals-and-sandbox "'
+  fs.writeFileSync(w.env.SOFTWARE_FACTORY_CONFIG, JSON.stringify(cfg))
+  const r = await runBridgeCli(w, 'codex.mjs', ['plan', '--run', RUN])
+  assert.equal(r.json.ok, false)
+  assert.match(r.json.detail, /codex\.effort in factory\.config\.json must be one word/)
   assert.equal(w.stubCalls().length, 0, 'the CLI must not have been called')
 })
 
@@ -357,17 +506,20 @@ test('preflight reports each seat truthfully and opens a run folder that git ign
   const r = await runBridgeCli(w, 'preflight.mjs', [])
   assert.equal(r.json.ok, true)
   assert.deepEqual([r.json.seats.gemini.ok, r.json.seats.gemini.detail], [true, 'live round trip succeeded'])
+  assert.deepEqual([r.json.seats.codex.ok, r.json.seats.codex.via, r.json.seats.codex.model, r.json.seats.codex.detail], [true, 'Codex CLI', 'gpt-6.3-astra', 'live round trip succeeded'])
   assert.equal(r.json.seats.qwen.ok, false)
   assert.match(r.json.runDir, /^\.factory\/runs\/\d{8}-\d{6}$/)
   assert.ok(fs.existsSync(path.join(w.dir, r.json.runDir, 'plans')))
   assert.equal(fs.readFileSync(path.join(w.dir, '.factory', '.gitignore'), 'utf8'), '*\n')
   assert.deepEqual([r.json.threeD.blender, r.json.threeD.skillInstalled], [null, false])
 
-  const dry = await makeWorld({ noGemini: true })
+  const dry = await makeWorld({ noGemini: true, noCodex: true })
   t.after(() => dry.close())
   const d = await runBridgeCli(dry, 'preflight.mjs', ['--no-run'])
   assert.deepEqual([d.json.seats.gemini.ok, d.json.seats.qwen.ok, d.json.runDir], [false, true, null])
   assert.match(d.json.seats.gemini.detail, /Google\.AntigravityCLI/)
+  assert.equal(d.json.seats.codex.ok, false)
+  assert.match(d.json.seats.codex.detail, /not on PATH\. Install the Codex CLI \(npm install -g @openai\/codex\)/)
   assert.ok(!fs.existsSync(path.join(dry.dir, '.factory')))
 })
 
@@ -399,6 +551,27 @@ test('preflight: a model slug that agy does not list closes the seat', async t =
   const r = await runBridgeCli(w, 'preflight.mjs', ['--no-run'])
   assert.equal(r.json.seats.gemini.ok, false)
   assert.match(r.json.seats.gemini.detail, /"gemini-4-neon" is not in `agy models`/)
+})
+
+test('preflight: a Codex CLI that is signed out, or an account without the model, closes the seat', async t => {
+  const out = await makeWorld({ codexMode: 'signed-out' })
+  t.after(() => out.close())
+  const r = await runBridgeCli(out, 'preflight.mjs', ['--no-run'])
+  assert.equal(r.json.seats.codex.ok, false)
+  assert.match(r.json.seats.codex.detail, /not signed in: run `codex login` once/)
+  assert.equal(out.stubCalls().filter(c => c.tool === 'codex').length, 0)
+
+  // Signed in, but the round trip fails: the CLI cannot list models, so this is where a wrong model shows.
+  const wrong = await makeWorld({ codexMode: 'error' })
+  t.after(() => wrong.close())
+  const e = await runBridgeCli(wrong, 'preflight.mjs', ['--no-run'])
+  assert.equal(e.json.seats.codex.ok, false)
+  assert.match(e.json.seats.codex.detail, /'gpt-6\.3-astra' model is not supported/)
+  assert.equal(e.json.seats.gemini.ok, true, 'one seat that fails does not touch the others')
+  assert.ok(!fs.existsSync(path.join(wrong.dir, '.factory')), 'the probe leaves nothing in the project')
+
+  const skipped = await runBridgeCli(wrong, 'preflight.mjs', ['--no-run', '--no-live'])
+  assert.deepEqual([skipped.json.seats.codex.ok, skipped.json.seats.codex.detail], [true, 'CLI found and signed in (live round trip skipped)'])
 })
 
 test('scan lists big text files and leaves out binaries, lock files and dependencies', async t => {

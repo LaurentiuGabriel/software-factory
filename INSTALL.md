@@ -11,6 +11,7 @@ If you have this folder as a backup copy (for example on a flash drive), you can
 | Node.js 20 or later | Runs the installer and the bridges | Yes |
 | Claude Code | Runs the workflow and the Claude models (Opus, Fable, Sonnet, Haiku) | Yes |
 | Antigravity CLI (`agy`) | The Gemini Neon seat: planning, review, 3D | For Gemini Neon |
+| Codex CLI (`codex`) | The GPT Astra seat: planning, review, 3D | For GPT Astra |
 | opencode | Gives Qwen its file tools | For Qwen |
 | Ollama, with the model `qwen3.8:27b` | Serves Qwen | For Qwen |
 | Blender 4 | Builds and renders 3D assets | For 3D tasks |
@@ -20,7 +21,7 @@ If you have this folder as a backup copy (for example on a flash drive), you can
 
 Only the first two are required. Without a program marked "For ...", that seat stays empty and the factory says so in its report. See [README](README.md#when-a-seat-is-missing) for what happens then.
 
-You also need accounts: one for Claude Code, and a Google account that has Gemini Neon in Antigravity.
+You also need accounts: one for Claude Code, a Google account that has Gemini Neon in Antigravity, and an OpenAI account that has GPT-6.3-Astra in Codex.
 
 ### Install the programs
 
@@ -34,6 +35,7 @@ winget install Ollama.Ollama
 winget install BlenderFoundation.Blender
 winget install Git.Git
 npm install -g opencode-ai
+npm install -g @openai/codex
 ```
 
 Close PowerShell and open it again, so that the new programs are found.
@@ -46,11 +48,12 @@ Close PowerShell and open it again, so that the new programs are found.
 node --version
 claude --version
 agy --version
+codex --version
 opencode --version
 ollama --version
 ```
 
-Each line must print a version number. The factory was tested with Node.js 22, Claude Code 2.1.346, Antigravity CLI 1.5.29, opencode 1.19.4, Ollama 0.40.22 and Blender 4.4.
+Each line must print a version number. The factory was tested with Node.js 22, Claude Code 2.1.346, Antigravity CLI 1.5.29, opencode 1.19.4, Ollama 0.40.22 and Blender 4.4. The GPT Astra seat was tested with Codex CLI 0.179.0, on macOS only.
 
 ## 2. Sign in
 
@@ -61,6 +64,15 @@ Each line must print a version number. The factory was tested with Node.js 22, C
    ```
    agy models
    ```
+
+4. Sign in to Codex, and check it. The second line must say that you are logged in:
+
+   ```
+   codex login
+   codex login status
+   ```
+
+   The Codex CLI cannot list the models of your account. The check in step 5 asks GPT-6.3-Astra for one short reply, and that shows whether your account has it.
 
 ## 3. Get the Qwen model
 
@@ -107,6 +119,7 @@ The check uses one small agent and changes nothing. It answers with the state of
 | Answer | Meaning |
 |---|---|
 | `gemini` ... `ok: true`, `live round trip succeeded` | Gemini Neon answered through `agy`. |
+| `codex` ... `ok: true`, `live round trip succeeded` | GPT Astra answered through `codex exec`. |
 | `qwen` ... `ok: true`, `model present` | opencode, Ollama and the model are there. |
 | `ok: false` with a `detail` | That seat is not ready. The detail says what to do. |
 
@@ -139,8 +152,8 @@ To watch a run, type `/workflows`. To stop it, press `x` there.
 
 1. **Preflight** checks the seats.
 2. **Brief and digests.** Haiku records your request and the project facts, and reads each big file.
-3. **Plan.** Opus, Fable and Gemini Neon each write a plan, review the other two, and sign off the merged plan.
-4. **Build.** Opus does the complex tasks, Sonnet the medium ones, Qwen the simple ones. Fable and Gemini Neon model 3D assets.
+3. **Plan.** Opus, Fable, Gemini Neon and GPT Astra each write a plan and review the other three. Fable merges the plans, and the others sign the result off.
+4. **Build.** Opus does the complex tasks, Sonnet the medium ones, Qwen the simple ones. Fable, Gemini Neon and GPT Astra model 3D assets.
 5. **Test.** Qwen drafts the tests of each feature. Sonnet completes and runs them. The whole suite is repaired until it passes.
 6. **Report.** Claude tells you which model did each task, every hand-over between models, and whether the tests pass.
 
@@ -200,6 +213,10 @@ opencode stays on the machine where you run Claude Code. This setup has not been
 | "`agy models` failed" | Usually: you are not signed in | Start `agy` once and sign in. |
 | "model ... is not in `agy models`" | Your account does not have that model | Set `gemini.model` to a name that `agy models` lists. |
 | "`agy -p` produced nothing within 120s" | The CLI hangs without a terminal (known in old versions) | Run `agy update`. |
+| `codex` is not on PATH | The Codex CLI is missing, or the terminal is older than the install | Run `npm install -g @openai/codex`. Open a new terminal. |
+| "the Codex CLI is not signed in" | No saved sign-in | Run `codex login` once. |
+| "The '...' model is not supported when using Codex ..." | Your Codex account does not have that model | Set `codex.model` to a model your account has. The model picker of an interactive `codex` session lists them. |
+| "codex.effort ... must be one word" | The setting holds more than a word | Set `codex.effort` to a word such as `high`. |
 | "Ollama has no model ..." | The model is not pulled | Run `ollama pull qwen3.8:27b`. If the pull is refused, update Ollama. |
 | "Ollama is not reachable at ..." | Ollama is not running, or the address is wrong | Start Ollama. For another machine, check step 7. |
 | "the model finished without changing any file" | The local model was too weak for the task | Nothing: Sonnet takes the task. Use a larger model if it happens often. |
@@ -210,7 +227,7 @@ opencode stays on the machine where you run Claude Code. This setup has not been
 | "The game text does NOT pass the final check" | Three corrections were not enough | Read the report. Correct the lines, or allow a term in `software-factory.prose.json` if the rule is wrong for your game. |
 | "Blender was not found" | Blender is not installed, or is in an unusual folder | Install it, or set `threeD.blender` to the full path of `blender.exe`. |
 
-Every call to Gemini Neon or Qwen leaves a record in `.factory/runs/<date-time>/receipts/`, and its prompt in `prompts/`. Qwen's full transcript is next to its prompt, as `*.log.jsonl`.
+Every call to Gemini Neon, GPT Astra or Qwen leaves a record in `.factory/runs/<date-time>/receipts/`, and its prompt in `prompts/`. The reply of GPT Astra is next to its prompt, as `*.reply.md`. Qwen's full transcript is next to its prompt, as `*.log.jsonl`.
 
 ## 9. Test the factory itself
 
